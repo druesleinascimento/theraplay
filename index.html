@@ -74,13 +74,13 @@
     ::-webkit-scrollbar-thumb { background: #22c55e; border-radius: 9999px; }
   </style>
 </head>
-<body class="text-slate-100 flex flex-col md:flex-row h-screen w-screen overflow-hidden">
+<body class="text-slate-100 flex flex-col md:flex-row h-[100dvh] w-screen overflow-hidden">
 
   <!-- Vídeo oculto da câmera -->
   <video id="cameraVideo" playsinline muted autoplay class="hidden"></video>
 
   <!-- PAINEL LATERAL DO TERAPEUTA -->
-  <aside id="controlSidebar" class="w-full md:w-[370px] lg:w-[400px] h-full bg-slate-900/95 border-r border-emerald-800/60 flex flex-col z-30 shadow-2xl overflow-y-auto">
+  <aside id="controlSidebar" class="w-full md:w-[370px] lg:w-[400px] h-full max-h-[100dvh] min-h-0 bg-slate-900/95 border-r border-emerald-800/60 flex flex-col z-30 shadow-2xl overflow-y-auto">
     <!-- Cabeçalho Verde Folha -->
     <div class="p-4 bg-gradient-to-r from-emerald-800 to-green-700 border-b border-emerald-600/50 flex items-center justify-between shrink-0">
       <div class="flex items-center gap-3">
@@ -104,7 +104,7 @@
     </div>
 
     <!-- Parâmetros Terapêuticos -->
-    <div class="p-4 space-y-3.5 flex-1">
+    <div class="p-4 space-y-3.5 flex-1 overflow-y-auto">
       <div>
         <label class="block text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">Paciente / Código (Local)</label>
         <input id="inputPatient" type="text" placeholder="Ex.: Paciente A (Opcional)"
@@ -185,13 +185,13 @@
     </div>
 
     <!-- Botão Iniciar -->
-    <div class="p-4 bg-slate-950/90 border-t border-slate-800 shrink-0">
+    <div class="p-4 bg-slate-950/95 border-t border-slate-800 shrink-0 sticky bottom-0 z-10">
       <button id="btnStartSession" type="button"
         class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 active:scale-[0.99] text-white font-extrabold text-base tracking-wide shadow-lg shadow-emerald-950/80 flex items-center justify-center gap-2 transition">
-        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+        <svg class="w-5 h-5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
           <path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/>
         </svg>
-        <span>INICIAR SESSÃO</span>
+        <span class="whitespace-nowrap">INICIAR SESSÃO</span>
       </button>
       <p class="text-[11px] text-center text-slate-400 mt-2">
         100% Local (LGPD) • Motor Desacoplado 60 FPS
