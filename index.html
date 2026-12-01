@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="TheraPlay" />
-  <title>TheraPlay v1.8 — Fisioterapia Motora Interativa</title>
+  <title>TheraPlay v1.9 — Fisioterapia Motora Interativa</title>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous"></script>
@@ -31,7 +31,7 @@
   <video id="cameraVideo" playsinline muted autoplay class="hidden"></video>
 
   <!-- PAINEL LATERAL DO TERAPEUTA -->
-  <aside id="controlSidebar" class="w-[280px] sm:w-[345px] lg:w-[385px] h-full max-h-[100dvh] min-h-0 bg-slate-900/95 border-r border-emerald-800/60 flex flex-col z-30 shadow-2xl shrink-0">
+  <aside id="controlSidebar" class="w-[285px] sm:w-[350px] lg:w-[390px] h-full max-h-[100dvh] min-h-0 bg-slate-900/95 border-r border-emerald-800/60 flex flex-col z-30 shadow-2xl shrink-0">
     <div class="px-3 py-2 bg-gradient-to-r from-emerald-800 to-green-700 border-b border-emerald-600/50 flex items-center justify-between shrink-0">
       <div class="flex items-center gap-2">
         <div class="w-7 h-7 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
@@ -43,7 +43,7 @@
         <div>
           <div class="flex items-center gap-1.5">
             <h1 class="text-sm font-extrabold text-white">TheraPlay</h1>
-            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-400/30">v1.8</span>
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-400/30">v1.9</span>
             <span id="scriptStatusBadge" class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-500/40">Incompleto</span>
           </div>
           <p class="text-[10px] text-emerald-100/90 leading-tight">Fisioterapia Motora Interativa</p>
@@ -73,22 +73,30 @@
         </div>
       </div>
 
+      <!-- 3 SESSÕES TERAPÊUTICAS ESTRUTURADAS -->
       <div>
-        <label class="block text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-0.5">Segmento &amp; Trava Postural</label>
+        <label class="block text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-0.5">Sessão &amp; Trava Postural</label>
         <div class="grid grid-cols-3 gap-1" id="segmentGroup">
-          <button type="button" data-seg="hands" class="seg-btn py-1.5 px-1 rounded-lg text-[10px] font-bold bg-emerald-600 border border-emerald-400 text-white shadow text-center leading-tight">Mãos / Ombro</button>
-          <button type="button" data-seg="feet" class="seg-btn py-1.5 px-1 rounded-lg text-[10px] font-bold bg-slate-800 border border-slate-700 text-slate-300 text-center leading-tight">Pés (MMII)</button>
-          <button type="button" data-seg="both" class="seg-btn py-1.5 px-1 rounded-lg text-[10px] font-bold bg-slate-800 border border-slate-700 text-slate-300 text-center leading-tight">Corpo Todo</button>
+          <button type="button" data-seg="upper_body" class="seg-btn py-1.5 px-1 rounded-lg text-[10px] font-bold bg-emerald-600 border border-emerald-400 text-white shadow text-center leading-tight">
+            Cintura pra Cima
+          </button>
+          <button type="button" data-seg="lower_body" class="seg-btn py-1.5 px-1 rounded-lg text-[10px] font-bold bg-slate-800 border border-slate-700 text-slate-300 text-center leading-tight">
+            Cintura pra Baixo
+          </button>
+          <button type="button" data-seg="full_body" class="seg-btn py-1.5 px-1 rounded-lg text-[10px] font-bold bg-slate-800 border border-slate-700 text-slate-300 text-center leading-tight">
+            Corpo Inteiro
+          </button>
         </div>
         <p id="segmentLockHint" class="text-[10px] text-emerald-300/90 mt-1 leading-tight">
-          Trava exige: <strong>Tronco (ombros/quadril) + Membros Superiores</strong>.
+          <strong>Sentado:</strong> Trava exige <strong>Tronco + MMSS</strong> (ombros, cotovelos e punhos).
         </p>
       </div>
 
+      <!-- Objetivo Específico da Sessão (Adaptado dinamicamente) -->
       <div>
-        <label class="block text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-0.5">Foco Espacial &amp; Linha Média</label>
+        <label class="block text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-0.5">Dinâmica &amp; Foco Motor</label>
         <select id="selectFocus" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500">
-          <option value="bilateral">Bilateral Livre (Alcance Global)</option>
+          <option value="bilateral">Alcance Bilateral Livre (Sentado)</option>
           <option value="midline">Cruzamento de Linha Média (Contralateral)</option>
           <option value="upper">Elevação de Ombro (Acima da Linha Biacromial)</option>
           <option value="right">Foco Hemicorpo Direito</option>
@@ -162,9 +170,9 @@
           <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
         </svg>
       </div>
-      <h2 class="text-base sm:text-xl font-extrabold text-white mb-1">Calibração Postural Inteligente</h2>
-      <p class="text-xs sm:text-sm text-emerald-200/80 max-w-md leading-relaxed mb-4">
-        Ajuste os parâmetros ao lado e inicie. O sistema valida o enquadramento dos segmentos antes de liberar os alvos.
+      <h2 id="idleTitle" class="text-base sm:text-xl font-extrabold text-white mb-1">Sessão: Cintura pra Cima (Sentado)</h2>
+      <p id="idleDesc" class="text-xs sm:text-sm text-emerald-200/80 max-w-md leading-relaxed mb-4">
+        Rastreia tronco e membros superiores com o paciente sentado antes de liberar os alvos.
       </p>
       <button id="btnStartSessionArena" type="button"
         class="px-5 py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm tracking-wide shadow-xl border border-emerald-300/40 flex items-center gap-2">
@@ -182,7 +190,7 @@
         <div class="bg-slate-950/90 border border-emerald-500/50 rounded-2xl px-3 py-2 shadow-2xl max-w-xl w-full text-center backdrop-blur-sm">
           <div class="flex items-center justify-center gap-2 mb-1">
             <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
-            <span class="text-[11px] sm:text-sm font-extrabold uppercase tracking-wide text-emerald-300">Trava de Referência Postural Ativa</span>
+            <span id="calibSessionTitle" class="text-[11px] sm:text-sm font-extrabold uppercase tracking-wide text-emerald-300">Trava Postural: Cintura pra Cima</span>
           </div>
           <div id="calibBadgesRow" class="flex flex-wrap items-center justify-center gap-1 mb-1.5"></div>
           <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
@@ -199,7 +207,7 @@
           <span class="inline-block w-2 h-2 rounded-full bg-rose-500 ml-2 mr-1"></span>Fora de quadro
         </div>
         <button id="btnForceUnlock" type="button" class="pointer-events-auto px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-emerald-800 text-emerald-200 text-[10px] font-semibold border border-emerald-500/40 shadow">
-          Liberar Manualmente (Sentado)
+          Liberar Manualmente
         </button>
       </div>
     </div>
@@ -213,10 +221,10 @@
           <span id="hudTimer" class="text-lg sm:text-2xl font-black tabular-nums text-white">01:00</span>
         </div>
       </div>
-      <div class="hidden md:flex px-4 py-1 rounded-full bg-emerald-950/90 border border-emerald-400/50 text-emerald-100 text-xs font-bold shadow">Toque nos alvos!</div>
+      <div id="hudPrompt" class="hidden md:flex px-4 py-1 rounded-full bg-emerald-950/90 border border-emerald-400/50 text-emerald-100 text-xs font-bold shadow">Toque nos alvos!</div>
       <div class="flex items-center gap-2">
         <div class="px-3 py-1 rounded-xl bg-slate-900/90 border border-emerald-500/50 flex items-center gap-2">
-          <span class="text-[10px] uppercase font-bold text-emerald-400">Acertos</span>
+          <span class="text-[10px] uppercase font-bold text-emerald-400">Pontos</span>
           <span id="hudScore" class="text-lg sm:text-2xl font-black tabular-nums text-emerald-300">0</span>
         </div>
         <div class="px-2 py-1 rounded-xl bg-slate-900/85 border border-slate-700/80 text-[10px] font-mono text-emerald-300">
@@ -250,7 +258,7 @@
       <div class="p-3 overflow-y-auto space-y-2.5 flex-1 min-h-0">
         <div class="grid grid-cols-4 gap-2">
           <div class="p-2 rounded-xl bg-slate-800/90 border border-slate-700">
-            <div class="text-[10px] text-slate-400 font-bold uppercase">Acertos</div>
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Pontos</div>
             <div id="statHits" class="text-lg font-black text-emerald-400">0</div>
           </div>
           <div class="p-2 rounded-xl bg-slate-800/90 border border-slate-700">
@@ -262,7 +270,7 @@
             <div id="statSymmetry" class="text-lg font-black text-sky-400">--%</div>
           </div>
           <div class="p-2 rounded-xl bg-slate-800/90 border border-slate-700">
-            <div class="text-[10px] text-slate-400 font-bold uppercase">Linha Média</div>
+            <div id="statExtraLabel" class="text-[10px] text-slate-400 font-bold uppercase">Linha Média</div>
             <div id="statMidline" class="text-lg font-black text-amber-400">0</div>
           </div>
         </div>
