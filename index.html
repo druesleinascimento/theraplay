@@ -2,13 +2,13 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#15803d" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="TheraPlay" />
-  <title>TheraPlay v1.4 — Fisioterapia Motora Interativa</title>
+  <title>TheraPlay v1.5 — Fisioterapia Motora Interativa</title>
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -16,7 +16,7 @@
   <!-- Google MediaPipe Pose -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous"></script>
 
-  <!-- Manifesto PWA Dinâmico -->
+  <!-- Manifesto PWA Dinâmico com Orientação Horizontal Travada -->
   <script>
     (function setupDynamicManifest() {
       const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
@@ -69,71 +69,96 @@
       background-color: #052e16;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     }
-    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar { width: 5px; }
     ::-webkit-scrollbar-track { background: rgba(255,255,255,0.05); }
     ::-webkit-scrollbar-thumb { background: #22c55e; border-radius: 9999px; }
+
+    /* Guarda automática de orientação: exige modo horizontal em celulares e tablets */
+    #rotateOverlay {
+      display: none;
+    }
+    @media screen and (orientation: portrait) {
+      #rotateOverlay {
+        display: flex;
+      }
+    }
   </style>
 </head>
-<body class="text-slate-100 flex flex-col md:flex-row h-[100dvh] w-screen overflow-hidden">
+<body class="text-slate-100 flex flex-row h-screen w-screen overflow-hidden">
+
+  <!-- AVISO DE ORIENTAÇÃO HORIZONTAL (APARECE SE O APARELHO ESTIVER EM PÉ) -->
+  <div id="rotateOverlay" class="fixed inset-0 bg-slate-950 z-[100] flex-col items-center justify-center p-6 text-center">
+    <div class="w-20 h-20 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center mb-5 animate-pulse">
+      <svg class="w-11 h-11 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <rect x="3" y="6" width="18" height="12" rx="2.5" />
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l2 2-2 2M12 21l-2-2 2-2" />
+      </svg>
+    </div>
+    <h2 class="text-xl font-extrabold text-white mb-2">Gire o Aparelho para a Horizontal</h2>
+    <p class="text-sm text-emerald-200/85 max-w-xs leading-relaxed">
+      O <strong class="text-emerald-300">TheraPlay</strong> opera exclusivamente em modo paisagem para oferecer amplo campo visual ao paciente.
+    </p>
+  </div>
 
   <!-- Vídeo oculto da câmera -->
   <video id="cameraVideo" playsinline muted autoplay class="hidden"></video>
 
-  <!-- PAINEL LATERAL DO TERAPEUTA -->
-  <aside id="controlSidebar" class="w-full md:w-[370px] lg:w-[400px] h-full max-h-[100dvh] min-h-0 bg-slate-900/95 border-r border-emerald-800/60 flex flex-col z-30 shadow-2xl overflow-y-auto">
+  <!-- PAINEL LATERAL DO TERAPEUTA (Compacto para caber perfeitamente em celulares e tablets deitados) -->
+  <aside id="controlSidebar" class="w-[310px] sm:w-[345px] lg:w-[385px] h-full bg-slate-900/95 border-r border-emerald-800/60 flex flex-col z-30 shadow-2xl shrink-0">
     <!-- Cabeçalho Verde Folha -->
-    <div class="p-4 bg-gradient-to-r from-emerald-800 to-green-700 border-b border-emerald-600/50 flex items-center justify-between shrink-0">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shadow-inner">
-          <svg class="w-6 h-6 text-emerald-100" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+    <div class="px-3.5 py-2.5 bg-gradient-to-r from-emerald-800 to-green-700 border-b border-emerald-600/50 flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center">
+          <svg class="w-5 h-5 text-emerald-100" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
             <circle cx="12" cy="5" r="2.5"/>
             <path stroke-linecap="round" stroke-linejoin="round" d="M5 10c4-1.5 10-1.5 14 0M12 9v6m0 0l-3.5 5.5M12 15l3.5 5.5"/>
           </svg>
         </div>
         <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-lg font-extrabold tracking-tight text-white">TheraPlay</h1>
-            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-400/30">v1.4</span>
+          <div class="flex items-center gap-1.5">
+            <h1 class="text-base font-extrabold tracking-tight text-white">TheraPlay</h1>
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-400/30">v1.5</span>
           </div>
-          <p class="text-xs text-emerald-100/90">Fisioterapia Motora &amp; Neurofuncional</p>
+          <p class="text-[11px] text-emerald-100/90 leading-tight">Fisioterapia Motora Interativa</p>
         </div>
       </div>
-      <button id="btnOpenHistory" type="button" class="px-2.5 py-1.5 rounded-lg bg-emerald-950/60 hover:bg-emerald-950 text-emerald-200 text-xs font-semibold border border-emerald-500/30 transition">
+      <button id="btnOpenHistory" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-950/60 hover:bg-emerald-950 text-emerald-200 text-xs font-semibold border border-emerald-500/30 transition">
         Histórico
       </button>
     </div>
 
-    <!-- Parâmetros Terapêuticos -->
-    <div class="p-4 space-y-3.5 flex-1 overflow-y-auto">
+    <!-- Área Rolável de Parâmetros -->
+    <div class="p-3 space-y-2.5 overflow-y-auto flex-1">
+      <!-- Paciente -->
       <div>
-        <label class="block text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">Paciente / Código (Local)</label>
+        <label class="block text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1">Paciente / Código (Local)</label>
         <input id="inputPatient" type="text" placeholder="Ex.: Paciente A (Opcional)"
-          class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500" />
+          class="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500" />
       </div>
 
-      <!-- Duração da Sessão -->
+      <!-- Duração -->
       <div>
-        <label class="block text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1.5">Duração da Sessão</label>
-        <div class="grid grid-cols-5 gap-1.5" id="durationGroup">
-          <button type="button" data-sec="30" class="dur-btn py-2 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300">30s</button>
-          <button type="button" data-sec="60" class="dur-btn py-2 rounded-lg text-xs font-bold bg-emerald-600 border border-emerald-400 text-white shadow">1m</button>
-          <button type="button" data-sec="120" class="dur-btn py-2 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300">2m</button>
-          <button type="button" data-sec="180" class="dur-btn py-2 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300">3m</button>
-          <button type="button" data-sec="300" class="dur-btn py-2 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300">5m</button>
+        <label class="block text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1">Duração da Sessão</label>
+        <div class="grid grid-cols-5 gap-1" id="durationGroup">
+          <button type="button" data-sec="30" class="dur-btn py-1.5 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300">30s</button>
+          <button type="button" data-sec="60" class="dur-btn py-1.5 rounded-lg text-xs font-bold bg-emerald-600 border border-emerald-400 text-white shadow">1m</button>
+          <button type="button" data-sec="120" class="dur-btn py-1.5 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300">2m</button>
+          <button type="button" data-sec="180" class="dur-btn py-1.5 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300">3m</button>
+          <button type="button" data-sec="300" class="dur-btn py-1.5 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300">5m</button>
         </div>
       </div>
 
       <!-- Segmentos Corporais -->
       <div>
-        <label class="block text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1.5">Segmentos Rastreados</label>
-        <div class="grid grid-cols-3 gap-2" id="segmentGroup">
-          <button type="button" data-seg="hands" class="seg-btn py-2 px-2 rounded-xl text-xs font-bold bg-emerald-600 border border-emerald-400 text-white shadow text-center">
+        <label class="block text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1">Segmentos Rastreados</label>
+        <div class="grid grid-cols-3 gap-1.5" id="segmentGroup">
+          <button type="button" data-seg="hands" class="seg-btn py-1.5 px-1.5 rounded-lg text-[11px] font-bold bg-emerald-600 border border-emerald-400 text-white shadow text-center">
             Mãos (MMSS)
           </button>
-          <button type="button" data-seg="feet" class="seg-btn py-2 px-2 rounded-xl text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300 text-center">
+          <button type="button" data-seg="feet" class="seg-btn py-1.5 px-1.5 rounded-lg text-[11px] font-bold bg-slate-800 border border-slate-700 text-slate-300 text-center">
             Pés (MMII)
           </button>
-          <button type="button" data-seg="both" class="seg-btn py-2 px-2 rounded-xl text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300 text-center">
+          <button type="button" data-seg="both" class="seg-btn py-1.5 px-1.5 rounded-lg text-[11px] font-bold bg-slate-800 border border-slate-700 text-slate-300 text-center">
             Corpo Todo
           </button>
         </div>
@@ -141,8 +166,8 @@
 
       <!-- Foco Terapêutico -->
       <div>
-        <label class="block text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1.5">Foco Espacial &amp; Linha Média</label>
-        <select id="selectFocus" class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500">
+        <label class="block text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1">Foco Espacial &amp; Linha Média</label>
+        <select id="selectFocus" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500">
           <option value="bilateral">Bilateral Livre (Alcance Global)</option>
           <option value="midline">Cruzamento de Linha Média (Contralateral)</option>
           <option value="right">Foco Hemicorpo Direito</option>
@@ -151,161 +176,173 @@
         </select>
       </div>
 
-      <!-- Perfil de Desempenho / Resolução da Câmera -->
-      <div>
-        <label class="block text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1.5">Desempenho &amp; Resolução da Câmera</label>
-        <select id="selectQuality" class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-emerald-600/60 text-xs font-bold text-emerald-200 focus:outline-none focus:border-emerald-400">
-          <option value="ultra" selected>Ultra Leve (320×240) — Máximo FPS Tablet</option>
-          <option value="balanced">Equilibrado (480×360) — Mais Nitidez</option>
-        </select>
+      <!-- Modo Projetor / TV (Alto Contraste) -->
+      <div class="p-2.5 rounded-xl bg-emerald-950/50 border border-emerald-500/40 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-extrabold text-emerald-300">Modo Projetor / TV</div>
+          <div class="text-[10px] text-slate-300 leading-tight">Alto contraste e alvos reforçados na parede</div>
+        </div>
+        <input id="chkProjector" type="checkbox" class="accent-emerald-500 w-4 h-4 shrink-0 cursor-pointer" />
       </div>
 
-      <!-- Tamanho do Alvo e Espelhamento -->
-      <div class="grid grid-cols-2 gap-2.5">
+      <!-- Câmera e Desempenho -->
+      <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="block text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">Tamanho do Alvo</label>
-          <select id="selectTargetSize" class="w-full px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-semibold text-white focus:outline-none focus:border-emerald-500">
-            <option value="54">Grande (Fácil)</option>
-            <option value="40" selected>Médio (Padrão)</option>
-            <option value="30">Pequeno (Precisão)</option>
+          <label class="block text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-1">Câmera</label>
+          <select id="selectCamera" class="w-full px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-semibold text-white focus:outline-none">
+            <option value="user" selected>Frontal (Selfie)</option>
+            <option value="environment">Traseira (Tripé/TV)</option>
           </select>
         </div>
-        <div class="flex flex-col justify-end">
-          <label class="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer bg-slate-800/80 px-2.5 py-2 rounded-xl border border-slate-700">
-            <input id="chkMirror" type="checkbox" checked class="accent-emerald-500 w-4 h-4" />
-            <span>Espelhar</span>
-          </label>
+        <div>
+          <label class="block text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-1">Qualidade IA</label>
+          <select id="selectQuality" class="w-full px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-semibold text-emerald-200 focus:outline-none">
+            <option value="ultra" selected>Ultra Leve (320×240)</option>
+            <option value="balanced">Equilibrado (480×360)</option>
+          </select>
         </div>
       </div>
 
-      <div class="flex items-center justify-between bg-slate-800/60 px-3 py-2 rounded-xl border border-slate-700/80">
-        <span class="text-xs font-semibold text-slate-300">Feedback Sonoro (Bipes)</span>
-        <input id="chkAudio" type="checkbox" checked class="accent-emerald-500 w-4 h-4" />
+      <!-- Tamanho Proporcional e Opções Rápidas -->
+      <div class="grid grid-cols-3 gap-1.5 items-center">
+        <div>
+          <label class="block text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-1">Alvo</label>
+          <select id="selectTargetScale" class="w-full px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-semibold text-white">
+            <option value="0.135">Grande</option>
+            <option value="0.098" selected>Médio</option>
+            <option value="0.072">Pequeno</option>
+          </select>
+        </div>
+        <label class="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-slate-200 cursor-pointer bg-slate-800 px-2 py-1.5 rounded-lg border border-slate-700 mt-4">
+          <input id="chkMirror" type="checkbox" checked class="accent-emerald-500 w-3.5 h-3.5" />
+          <span>Espelhar</span>
+        </label>
+        <label class="flex items-center justify-center gap-1.5 text-[11px] font-semibold text-slate-200 cursor-pointer bg-slate-800 px-2 py-1.5 rounded-lg border border-slate-700 mt-4">
+          <input id="chkAudio" type="checkbox" checked class="accent-emerald-500 w-3.5 h-3.5" />
+          <span>Som</span>
+        </label>
       </div>
     </div>
 
-    <!-- Botão Iniciar -->
-    <div class="p-4 bg-slate-950/95 border-t border-slate-800 shrink-0 sticky bottom-0 z-10">
+    <!-- Botão Iniciar Fixo na Base -->
+    <div class="p-3 bg-slate-950/90 border-t border-slate-800 shrink-0">
       <button id="btnStartSession" type="button"
-        class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 active:scale-[0.99] text-white font-extrabold text-base tracking-wide shadow-lg shadow-emerald-950/80 flex items-center justify-center gap-2 transition">
-        <svg class="w-5 h-5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+        class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 active:scale-[0.99] text-white font-extrabold text-sm tracking-wide shadow-lg flex items-center justify-center gap-2 transition">
+        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
           <path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/>
         </svg>
-        <span class="whitespace-nowrap">INICIAR SESSÃO</span>
+        <span>INICIAR SESSÃO</span>
       </button>
-      <p class="text-[11px] text-center text-slate-400 mt-2">
-        100% Local (LGPD) • Motor Desacoplado 60 FPS
-      </p>
     </div>
   </aside>
 
-  <!-- ARENA INTERATIVA -->
+  <!-- ARENA INTERATIVA HORIZONTAL -->
   <main id="arenaContainer" class="relative flex-1 h-full w-full bg-emerald-950 flex items-center justify-center overflow-hidden">
-    <canvas id="gameCanvas" class="block w-full h-full object-cover"></canvas>
+    <canvas id="gameCanvas" class="block w-full h-full"></canvas>
 
     <!-- Tela de Espera -->
-    <div id="idlePlaceholder" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none bg-gradient-to-br from-emerald-950 via-slate-900 to-green-950">
-      <div class="w-20 h-20 rounded-3xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center mb-4">
-        <svg class="w-10 h-10 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+    <div id="idlePlaceholder" class="absolute inset-0 flex flex-col items-center justify-center p-5 text-center pointer-events-none bg-gradient-to-br from-emerald-950 via-slate-900 to-green-950">
+      <div class="w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center mb-3">
+        <svg class="w-9 h-9 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
         </svg>
       </div>
-      <h2 class="text-xl md:text-2xl font-extrabold text-white mb-2">Pronto para a Sessão Terapêutica</h2>
-      <p class="text-sm text-emerald-200/80 max-w-md">
-        Apoie o tablet na horizontal a 1,5m–2m do paciente, ajuste os parâmetros ao lado e toque em <strong class="text-emerald-300">INICIAR SESSÃO</strong>.
+      <h2 class="text-lg sm:text-xl font-extrabold text-white mb-1.5">Arena Horizontal Pronta</h2>
+      <p class="text-xs sm:text-sm text-emerald-200/80 max-w-md leading-relaxed">
+        Posicione o paciente a <strong class="text-emerald-300">1,5m–2,5m</strong> da câmera. Se for espelhar em projetor ou TV, ative o <strong class="text-emerald-300">Modo Projetor / TV</strong> ao lado.
       </p>
     </div>
 
-    <!-- HUD Superior -->
-    <div id="sessionHud" class="hidden absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none z-20">
+    <!-- HUD Superior (Escalado para leitura à distância no projetor) -->
+    <div id="sessionHud" class="hidden absolute top-2.5 left-3 right-3 flex items-center justify-between pointer-events-none z-20">
       <div class="flex items-center gap-2 pointer-events-auto">
-        <button id="btnStopSession" type="button" class="px-3.5 py-2 rounded-xl bg-red-600/90 hover:bg-red-500 text-white font-bold text-xs shadow-lg backdrop-blur-sm border border-red-400/40">
+        <button id="btnStopSession" type="button" class="px-3 py-1.5 rounded-xl bg-red-600/90 hover:bg-red-500 text-white font-bold text-xs shadow-lg border border-red-400/40">
           Encerrar
         </button>
-        <div class="px-3.5 py-1.5 rounded-xl bg-slate-900/85 border border-emerald-500/40 backdrop-blur-sm flex items-center gap-2">
-          <span class="text-[11px] uppercase font-bold text-emerald-400">Tempo</span>
-          <span id="hudTimer" class="text-xl font-black tabular-nums text-white">01:00</span>
+        <div id="hudTimerBox" class="px-3 py-1 rounded-xl bg-slate-900/90 border border-emerald-500/50 flex items-center gap-2">
+          <span class="text-[10px] uppercase font-bold text-emerald-400">Tempo</span>
+          <span id="hudTimer" class="text-lg sm:text-2xl font-black tabular-nums text-white">01:00</span>
         </div>
       </div>
 
-      <div id="hudPrompt" class="hidden sm:flex px-4 py-1.5 rounded-full bg-emerald-900/85 border border-emerald-400/40 text-emerald-100 text-xs font-bold backdrop-blur-sm shadow">
-        Toque nos alvos verdes!
+      <div id="hudPrompt" class="hidden md:flex px-4 py-1 rounded-full bg-emerald-950/90 border border-emerald-400/50 text-emerald-100 text-xs font-bold shadow">
+        Toque nos alvos!
       </div>
 
       <div class="flex items-center gap-2">
-        <div class="px-3.5 py-1.5 rounded-xl bg-slate-900/85 border border-emerald-500/40 backdrop-blur-sm flex items-center gap-2">
-          <span class="text-[11px] uppercase font-bold text-emerald-400">Acertos</span>
-          <span id="hudScore" class="text-xl font-black tabular-nums text-emerald-300">0</span>
+        <div id="hudScoreBox" class="px-3 py-1 rounded-xl bg-slate-900/90 border border-emerald-500/50 flex items-center gap-2">
+          <span class="text-[10px] uppercase font-bold text-emerald-400">Acertos</span>
+          <span id="hudScore" class="text-lg sm:text-2xl font-black tabular-nums text-emerald-300">0</span>
         </div>
-        <div class="px-2.5 py-1.5 rounded-xl bg-slate-900/85 border border-slate-700/80 text-[11px] font-mono text-emerald-300 backdrop-blur-sm">
-          <span id="hudFps">--</span> FPS <span class="text-slate-400">| IA</span> <span id="hudAiHz">--</span>Hz
+        <div class="px-2 py-1 rounded-xl bg-slate-900/85 border border-slate-700/80 text-[10px] font-mono text-emerald-300">
+          <span id="hudFps">--</span>FPS <span id="hudEcoBadge" class="hidden text-amber-400 font-bold">ECO</span>
         </div>
       </div>
     </div>
 
     <!-- OVERLAY DE CARREGAMENTO -->
-    <div id="loadingOverlay" class="hidden absolute inset-0 bg-slate-950/90 backdrop-blur-md z-40 flex flex-col items-center justify-center p-6 text-center">
-      <div class="w-14 h-14 border-4 border-emerald-500/30 border-t-emerald-400 rounded-full animate-spin mb-4"></div>
-      <h3 id="loadingTitle" class="text-lg font-extrabold text-white mb-1">Preparando Sensor e IA...</h3>
-      <p id="loadingStepText" class="text-sm text-emerald-300 max-w-md mb-4">Passo 1/3: Solicitando acesso à câmera...</p>
-      <div class="w-64 h-2 bg-slate-800 rounded-full overflow-hidden mb-5">
+    <div id="loadingOverlay" class="hidden absolute inset-0 bg-slate-950/92 backdrop-blur-md z-40 flex flex-col items-center justify-center p-6 text-center">
+      <div class="w-12 h-12 border-4 border-emerald-500/30 border-t-emerald-400 rounded-full animate-spin mb-3"></div>
+      <h3 id="loadingTitle" class="text-base font-extrabold text-white mb-1">Preparando Sensor e IA...</h3>
+      <p id="loadingStepText" class="text-xs text-emerald-300 max-w-md mb-3">Passo 1/3: Solicitando acesso à câmera...</p>
+      <div class="w-60 h-2 bg-slate-800 rounded-full overflow-hidden mb-4">
         <div id="loadingProgressBar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 25%"></div>
       </div>
-      <button id="btnCancelLoading" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 border border-slate-700">
+      <button id="btnCancelLoading" type="button" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 border border-slate-700">
         Cancelar
       </button>
     </div>
   </main>
 
   <!-- MODAL DE RELATÓRIO CLÍNICO -->
-  <div id="reportModal" class="hidden fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-emerald-600/50 rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-      <div class="p-4 bg-gradient-to-r from-emerald-800 to-green-700 flex items-center justify-between">
+  <div id="reportModal" class="hidden fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-3">
+    <div class="bg-slate-900 border border-emerald-600/50 rounded-2xl max-w-2xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 bg-gradient-to-r from-emerald-800 to-green-700 flex items-center justify-between">
         <div>
-          <h2 class="text-lg font-extrabold text-white">Relatório Biomecânico da Sessão</h2>
-          <p class="text-xs text-emerald-100">Resumo pronto para prontuário eletrônico</p>
+          <h2 class="text-base font-extrabold text-white">Relatório Biomecânico da Sessão</h2>
+          <p class="text-[11px] text-emerald-100">Resumo pronto para prontuário eletrônico</p>
         </div>
-        <span class="px-2.5 py-1 rounded-lg bg-emerald-950/70 text-emerald-300 text-xs font-bold">Salvo Offline</span>
+        <span class="px-2 py-0.5 rounded-lg bg-emerald-950/70 text-emerald-300 text-xs font-bold">Salvo Offline</span>
       </div>
 
-      <div class="p-4 overflow-y-auto space-y-4">
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div class="p-3 rounded-xl bg-slate-800/90 border border-slate-700">
-            <div class="text-[11px] text-slate-400 font-bold uppercase">Acertos Totais</div>
-            <div id="statHits" class="text-2xl font-black text-emerald-400 mt-0.5">0</div>
+      <div class="p-3.5 overflow-y-auto space-y-3">
+        <div class="grid grid-cols-4 gap-2">
+          <div class="p-2.5 rounded-xl bg-slate-800/90 border border-slate-700">
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Acertos</div>
+            <div id="statHits" class="text-xl font-black text-emerald-400">0</div>
           </div>
-          <div class="p-3 rounded-xl bg-slate-800/90 border border-slate-700">
-            <div class="text-[11px] text-slate-400 font-bold uppercase">Reação Média</div>
-            <div id="statAvgReaction" class="text-2xl font-black text-white mt-0.5">-- ms</div>
+          <div class="p-2.5 rounded-xl bg-slate-800/90 border border-slate-700">
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Reação Média</div>
+            <div id="statAvgReaction" class="text-xl font-black text-white">-- ms</div>
           </div>
-          <div class="p-3 rounded-xl bg-slate-800/90 border border-slate-700">
-            <div class="text-[11px] text-slate-400 font-bold uppercase">Simetria Bilateral</div>
-            <div id="statSymmetry" class="text-2xl font-black text-sky-400 mt-0.5">--%</div>
+          <div class="p-2.5 rounded-xl bg-slate-800/90 border border-slate-700">
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Simetria</div>
+            <div id="statSymmetry" class="text-xl font-black text-sky-400">--%</div>
           </div>
-          <div class="p-3 rounded-xl bg-slate-800/90 border border-slate-700">
-            <div class="text-[11px] text-slate-400 font-bold uppercase">Cruz. Linha Média</div>
-            <div id="statMidline" class="text-2xl font-black text-amber-400 mt-0.5">0</div>
+          <div class="p-2.5 rounded-xl bg-slate-800/90 border border-slate-700">
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Linha Média</div>
+            <div id="statMidline" class="text-xl font-black text-amber-400">0</div>
           </div>
         </div>
 
         <div>
-          <div class="flex items-center justify-between mb-1.5">
-            <label class="text-xs font-bold uppercase tracking-wider text-emerald-400">Evolução Clínica (Copiar e Colar)</label>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Evolução Clínica (Copiar e Colar)</label>
             <button id="btnCopyReport" type="button" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">
               Copiar Texto
             </button>
           </div>
-          <textarea id="reportTextArea" rows="9" readonly
-            class="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 font-mono leading-relaxed focus:outline-none"></textarea>
+          <textarea id="reportTextArea" rows="7" readonly
+            class="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 font-mono leading-relaxed focus:outline-none"></textarea>
         </div>
       </div>
 
-      <div class="p-4 bg-slate-950 border-t border-slate-800 flex flex-wrap gap-2 justify-end">
-        <button id="btnBackToMenu" type="button" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold">
+      <div class="px-4 py-2.5 bg-slate-950 border-t border-slate-800 flex gap-2 justify-end">
+        <button id="btnBackToMenu" type="button" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold">
           Ajustar Parâmetros
         </button>
-        <button id="btnRestartSame" type="button" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow">
-          Nova Sessão (Mesmos Ajustes)
+        <button id="btnRestartSame" type="button" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow">
+          Nova Sessão
         </button>
       </div>
     </div>
@@ -313,13 +350,13 @@
 
   <!-- MODAL DE HISTÓRICO OFFLINE -->
   <div id="historyModal" class="hidden fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
-      <div class="p-4 bg-slate-800 border-b border-slate-700 flex items-center justify-between">
-        <h3 class="text-base font-extrabold text-white">Histórico Local de Sessões</h3>
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 bg-slate-800 border-b border-slate-700 flex items-center justify-between">
+        <h3 class="text-sm font-extrabold text-white">Histórico Local de Sessões</h3>
         <button id="btnCloseHistory" type="button" class="px-3 py-1 rounded-lg bg-slate-700 text-xs font-bold text-slate-200">Fechar</button>
       </div>
-      <div id="historyList" class="p-4 overflow-y-auto space-y-2.5 flex-1 text-xs"></div>
-      <div class="p-3 bg-slate-950 border-t border-slate-800 flex justify-between items-center">
+      <div id="historyList" class="p-3.5 overflow-y-auto space-y-2 flex-1 text-xs"></div>
+      <div class="px-4 py-2.5 bg-slate-950 border-t border-slate-800 flex justify-between items-center">
         <button id="btnClearHistory" type="button" class="text-xs text-red-400 hover:underline font-semibold">Limpar Histórico</button>
         <span class="text-[11px] text-slate-400">Armazenado apenas neste dispositivo</span>
       </div>
@@ -328,14 +365,16 @@
 
   <script>
     // =========================================================================
-    // ESTADO GLOBAL E CONFIGURAÇÕES DO THERAPLAY v1.4
+    // ESTADO GLOBAL E CONFIGURAÇÕES DO THERAPLAY v1.5
     // =========================================================================
     const state = {
       durationSec: 60,
       segmentMode: 'hands',
       focusMode: 'bilateral',
-      qualityMode: 'ultra', // 'ultra' (320x240) | 'balanced' (480x360)
-      targetRadius: 40,
+      qualityMode: 'ultra',
+      cameraFacing: 'user',
+      targetScale: 0.098,
+      projectorMode: false,
       mirror: true,
       audioEnabled: true,
       patientName: '',
@@ -347,6 +386,7 @@
       timerInterval: null,
       renderFrameId: null,
       aiLoopTimer: null,
+      wakeLock: null,
 
       poseInstance: null,
       poseInitialized: false,
@@ -357,9 +397,17 @@
       target: null,
       targetSpawnTime: 0,
       particles: [],
+      shockwaves: [],
       floatingTexts: [],
-      lastLandmarks: null,
+      smoothedLandmarks: null,
       lastAiUpdateTime: 0,
+
+      // Governador Adaptativo de FPS (protege celulares mais simples/quentes)
+      ecoThrottle: false,
+      lowFpsStreak: 0,
+
+      // Retângulo de projeção exata do vídeo (evita distorção em telas 20:9 vs 16:10)
+      drawRect: { x: 0, y: 0, w: 640, h: 480 },
 
       metrics: {
         reactionTimesAll: [],
@@ -371,12 +419,9 @@
         zones: { supEsq: 0, supDir: 0, infEsq: 0, infDir: 0 }
       },
 
-      // Medidores independentes (Tela FPS vs IA Hz)
       renderFrameCount: 0,
-      aiFrameCount: 0,
       lastPerfUpdate: performance.now(),
-      currentFps: 0,
-      currentAiHz: 0
+      currentFps: 0
     };
 
     const videoEl = document.getElementById('cameraVideo');
@@ -391,14 +436,14 @@
     const loadingProgressBar = document.getElementById('loadingProgressBar');
 
     // =========================================================================
-    // CONTROLES DA INTERFACE
+    // CONTROLES DA INTERFACE E SINCRONIA DE CÂMERA/ESPELHAMENTO
     // =========================================================================
     document.querySelectorAll('.dur-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.dur-btn').forEach(b => {
-          b.className = 'dur-btn py-2 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300';
+          b.className = 'dur-btn py-1.5 rounded-lg text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300';
         });
-        btn.className = 'dur-btn py-2 rounded-lg text-xs font-bold bg-emerald-600 border border-emerald-400 text-white shadow';
+        btn.className = 'dur-btn py-1.5 rounded-lg text-xs font-bold bg-emerald-600 border border-emerald-400 text-white shadow';
         state.durationSec = parseInt(btn.dataset.sec, 10);
       });
     });
@@ -406,11 +451,17 @@
     document.querySelectorAll('.seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.seg-btn').forEach(b => {
-          b.className = 'seg-btn py-2 px-2 rounded-xl text-xs font-bold bg-slate-800 border border-slate-700 text-slate-300 text-center';
+          b.className = 'seg-btn py-1.5 px-1.5 rounded-lg text-[11px] font-bold bg-slate-800 border border-slate-700 text-slate-300 text-center';
         });
-        btn.className = 'seg-btn py-2 px-2 rounded-xl text-xs font-bold bg-emerald-600 border border-emerald-400 text-white shadow text-center';
+        btn.className = 'seg-btn py-1.5 px-1.5 rounded-lg text-[11px] font-bold bg-emerald-600 border border-emerald-400 text-white shadow text-center';
         state.segmentMode = btn.dataset.seg;
       });
+    });
+
+    // Ao trocar para câmera traseira (tripé/projetor), ajusta espelhamento automaticamente
+    document.getElementById('selectCamera').addEventListener('change', (e) => {
+      const isFront = e.target.value === 'user';
+      document.getElementById('chkMirror').checked = isFront;
     });
 
     document.getElementById('btnStartSession').addEventListener('click', startSessionFlow);
@@ -431,7 +482,40 @@
     });
 
     // =========================================================================
-    // ÁUDIO OFFLINE
+    // TRAVA DE ORIENTAÇÃO HORIZONTAL E WAKE LOCK (TELA SEMPRE ACESA)
+    // =========================================================================
+    async function lockLandscapeAndScreen() {
+      try {
+        if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        }
+      } catch (e) {}
+
+      try {
+        if (screen.orientation && typeof screen.orientation.lock === 'function') {
+          await screen.orientation.lock('landscape');
+        }
+      } catch (e) {}
+
+      try {
+        if ('wakeLock' in navigator && !state.wakeLock) {
+          state.wakeLock = await navigator.wakeLock.request('screen');
+        }
+      } catch (e) {}
+    }
+
+    function releaseScreenLocks() {
+      if (state.wakeLock) {
+        state.wakeLock.release().catch(() => {});
+        state.wakeLock = null;
+      }
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    // =========================================================================
+    // ÁUDIO SINTETIZADO OFFLINE
     // =========================================================================
     function initAudio() {
       if (!state.audioCtx) {
@@ -452,7 +536,7 @@
         osc.type = 'sine';
         osc.frequency.setValueAtTime(587.33, now);
         osc.frequency.exponentialRampToValueAtTime(880, now + 0.11);
-        gain.gain.setValueAtTime(0.22, now);
+        gain.gain.setValueAtTime(0.24, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
         osc.connect(gain);
         gain.connect(state.audioCtx.destination);
@@ -470,7 +554,7 @@
           const gain = state.audioCtx.createGain();
           osc.type = 'triangle';
           osc.frequency.setValueAtTime(freq, now);
-          gain.gain.setValueAtTime(0.2, now);
+          gain.gain.setValueAtTime(0.22, now);
           gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
           osc.connect(gain);
           gain.connect(state.audioCtx.destination);
@@ -481,7 +565,7 @@
     }
 
     // =========================================================================
-    // INICIALIZAÇÃO OTIMIZADA DA CÂMERA E MEDIAPIPE
+    // INICIALIZAÇÃO DA CÂMERA E MEDIAPIPE
     // =========================================================================
     function updateLoadingUi(title, stepText, percent) {
       loadingTitle.textContent = title;
@@ -516,14 +600,14 @@
 
     async function ensureMediaPipeReady() {
       if (typeof Pose === 'undefined') {
-        throw new Error('Biblioteca MediaPipe não carregou. Verifique a conexão Wi-Fi e recarregue.');
+        throw new Error('Biblioteca MediaPipe não carregou. Verifique o Wi-Fi e recarregue.');
       }
       if (!state.poseInstance) {
         state.poseInstance = new Pose({
           locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${file}`
         });
         state.poseInstance.setOptions({
-          modelComplexity: 0, // Modelo Lite (mais rápido)
+          modelComplexity: 0,
           smoothLandmarks: true,
           enableSegmentation: false,
           minDetectionConfidence: 0.48,
@@ -541,10 +625,17 @@
     }
 
     async function startSessionFlow() {
+      if (window.innerHeight > window.innerWidth) {
+        alert('Gire o aparelho para a posição horizontal antes de iniciar.');
+        return;
+      }
+
       state.patientName = document.getElementById('inputPatient').value.trim() || 'Paciente';
       state.focusMode = document.getElementById('selectFocus').value;
+      state.cameraFacing = document.getElementById('selectCamera').value;
       state.qualityMode = document.getElementById('selectQuality').value;
-      state.targetRadius = parseInt(document.getElementById('selectTargetSize').value, 10);
+      state.targetScale = parseFloat(document.getElementById('selectTargetScale').value);
+      state.projectorMode = document.getElementById('chkProjector').checked;
       state.mirror = document.getElementById('chkMirror').checked;
       state.audioEnabled = document.getElementById('chkAudio').checked;
       state.cancelRequested = false;
@@ -553,14 +644,16 @@
       const camH = state.qualityMode === 'ultra' ? 240 : 360;
 
       initAudio();
+      await lockLandscapeAndScreen();
+
       loadingOverlay.classList.remove('hidden');
-      updateLoadingUi('Iniciando TheraPlay...', `Passo 1/3: Abrindo câmera em ${camW}×${camH}...`, 25);
+      updateLoadingUi('Iniciando TheraPlay...', `Passo 1/3: Abrindo câmera (${camW}×${camH})...`, 25);
 
       try {
         stopCameraStream();
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
-            facingMode: 'user',
+            facingMode: { ideal: state.cameraFacing },
             width: { ideal: camW, max: 640 },
             height: { ideal: camH, max: 480 },
             frameRate: { ideal: 30, max: 60 }
@@ -577,7 +670,7 @@
         videoEl.srcObject = stream;
         await videoEl.play();
 
-        updateLoadingUi('Estabilizando Vídeo...', 'Passo 2/3: Sincronizando sensor de imagem...', 55);
+        updateLoadingUi('Estabilizando Vídeo...', 'Passo 2/3: Sincronizando proporção da tela...', 55);
         await waitForValidVideoFrame(videoEl, 10000);
 
         updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Compilando rastreamento leve...', 82);
@@ -585,7 +678,7 @@
 
         if (state.cancelRequested) return;
 
-        updateLoadingUi('Tudo Pronto!', 'Iniciando sessão terapêutica...', 100);
+        updateLoadingUi('Tudo Pronto!', 'Iniciando arena horizontal...', 100);
         setTimeout(() => {
           loadingOverlay.classList.add('hidden');
           beginActiveSession();
@@ -596,31 +689,64 @@
         stopCameraStream();
         loadingOverlay.classList.add('hidden');
         alert(
-          'Não foi possível iniciar a câmera ou a IA:\n\n' +
+          'Não foi possível iniciar a câmera:\n\n' +
           (err.message || err) +
-          '\n\nVerifique se a permissão de Câmera está liberada no navegador.'
+          '\n\nVerifique se a permissão de Câmera está ativada no navegador.'
         );
       }
     }
 
     // =========================================================================
-    // MOTOR DESACOPLADO: RENDERIZAÇÃO 60 FPS + IA ASSÍNCRONA
+    // CÁLCULO DE PROPORÇÃO EXATA (COVER) E ESCALA MULTI-TELA
     // =========================================================================
+    function computeVideoDrawRect() {
+      const w = canvasEl.width;
+      const h = canvasEl.height;
+      const vw = videoEl.videoWidth || 320;
+      const vh = videoEl.videoHeight || 240;
+      const videoAspect = vw / vh;
+      const canvasAspect = w / h;
+
+      if (canvasAspect > videoAspect) {
+        const drawW = w;
+        const drawH = w / videoAspect;
+        state.drawRect = { x: 0, y: (h - drawH) / 2, w: drawW, h: drawH };
+      } else {
+        const drawH = h;
+        const drawW = h * videoAspect;
+        state.drawRect = { x: (w - drawW) / 2, y: 0, w: drawW, h: drawH };
+      }
+    }
+
+    function getProportionalTargetRadius() {
+      const minDim = Math.min(canvasEl.width, canvasEl.height);
+      const boost = state.projectorMode ? 1.12 : 1.0;
+      return Math.max(22, Math.round(minDim * state.targetScale * boost));
+    }
+
     function resizeCanvas() {
       const rect = document.getElementById('arenaContainer').getBoundingClientRect();
-      // Limita a largura interna do canvas a 960px para evitar sobrecarga na tela 2K do tablet
-      const maxInternalW = 960;
+      // Teto interno de 900px garante 60 FPS tanto em celulares quanto em tablets 2K
+      const maxInternalW = 900;
       const scale = rect.width > maxInternalW ? (maxInternalW / rect.width) : 1;
       canvasEl.width = Math.max(320, Math.floor(rect.width * scale));
-      canvasEl.height = Math.max(240, Math.floor(rect.height * scale));
+      canvasEl.height = Math.max(200, Math.floor(rect.height * scale));
+      computeVideoDrawRect();
+      if (state.target) {
+        state.target.r = getProportionalTargetRadius();
+      }
     }
     window.addEventListener('resize', resizeCanvas);
 
     function resetMetrics() {
       state.score = 0;
       state.particles = [];
+      state.shockwaves = [];
       state.floatingTexts = [];
-      state.lastLandmarks = null;
+      state.smoothedLandmarks = null;
+      state.ecoThrottle = false;
+      state.lowFpsStreak = 0;
+      document.getElementById('hudEcoBadge').classList.add('hidden');
       state.metrics = {
         reactionTimesAll: [],
         reactionTimesRight: [],
@@ -632,22 +758,30 @@
       };
     }
 
+    function applyHudProjectorStyling() {
+      const timerEl = document.getElementById('hudTimer');
+      const scoreEl = document.getElementById('hudScore');
+      if (state.projectorMode) {
+        timerEl.className = 'text-2xl sm:text-3xl font-black tabular-nums text-yellow-300';
+        scoreEl.className = 'text-2xl sm:text-3xl font-black tabular-nums text-lime-300';
+      } else {
+        timerEl.className = 'text-lg sm:text-2xl font-black tabular-nums text-white';
+        scoreEl.className = 'text-lg sm:text-2xl font-black tabular-nums text-emerald-300';
+      }
+    }
+
     function beginActiveSession() {
       resetMetrics();
+      applyHudProjectorStyling();
       state.remainingSec = state.durationSec;
       state.isRunning = true;
       state.isProcessingFrame = false;
       state.renderFrameCount = 0;
-      state.aiFrameCount = 0;
       state.lastPerfUpdate = performance.now();
 
       controlSidebar.classList.add('hidden');
       idlePlaceholder.classList.add('hidden');
       sessionHud.classList.remove('hidden');
-
-      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      }
 
       requestAnimationFrame(() => {
         resizeCanvas();
@@ -664,7 +798,6 @@
           }
         }, 1000);
 
-        // Inicia os dois motores de forma independente
         renderLoop();
         aiLoop();
       });
@@ -680,10 +813,9 @@
       document.getElementById('hudTimer').textContent = formatTime(state.remainingSec);
       document.getElementById('hudScore').textContent = state.score;
       document.getElementById('hudFps').textContent = state.currentFps;
-      document.getElementById('hudAiHz').textContent = state.currentAiHz;
     }
 
-    // Loop 1: IA Roda o mais rápido possível em segundo plano sem travar o vídeo
+    // Loop da IA com intervalo adaptativo (acelera em aparelhos potentes, poupa aparelhos simples)
     async function aiLoop() {
       if (!state.isRunning) return;
 
@@ -697,29 +829,53 @@
         }
       }
 
-      state.aiLoopTimer = setTimeout(aiLoop, 4);
+      const delayMs = state.ecoThrottle ? 32 : 6;
+      state.aiLoopTimer = setTimeout(aiLoop, delayMs);
     }
 
+    // Suavização exponencial (EMA) para eliminar tremidas em baixa resolução
     function onPoseResults(results) {
       if (!state.isRunning) return;
-      state.aiFrameCount += 1;
-      state.lastLandmarks = results.poseLandmarks || null;
+      const raw = results.poseLandmarks;
+      if (!raw || raw.length === 0) {
+        state.smoothedLandmarks = null;
+        return;
+      }
+
+      if (!state.smoothedLandmarks) {
+        state.smoothedLandmarks = raw.map(lm => ({ ...lm }));
+      } else {
+        const alpha = 0.62; // Equilíbrio entre resposta imediata e suavidade visual
+        for (let i = 0; i < raw.length; i++) {
+          const prev = state.smoothedLandmarks[i];
+          const curr = raw[i];
+          prev.x = prev.x + (curr.x - prev.x) * alpha;
+          prev.y = prev.y + (curr.y - prev.y) * alpha;
+          prev.visibility = curr.visibility;
+        }
+      }
       state.lastAiUpdateTime = performance.now();
     }
 
+    // Converte coordenada da câmera diretamente para o ponto exato desenhado na tela
     function toScreenX(normX) {
-      return (state.mirror ? (1 - normX) : normX) * canvasEl.width;
+      const r = state.drawRect;
+      const mapped = state.mirror ? (1 - normX) : normX;
+      return r.x + mapped * r.w;
     }
     function toScreenY(normY) {
-      return normY * canvasEl.height;
+      const r = state.drawRect;
+      return r.y + normY * r.h;
     }
 
     function spawnTarget() {
       const w = canvasEl.width;
       const h = canvasEl.height;
-      const marginX = Math.max(60, state.targetRadius + 20);
-      const marginTop = Math.max(75, state.targetRadius + 25);
-      const marginBottom = Math.max(50, state.targetRadius + 18);
+      const radius = getProportionalTargetRadius();
+
+      const marginX = Math.max(48, radius + 18);
+      const marginTop = Math.max(62, radius + 22);
+      const marginBottom = Math.max(40, radius + 16);
 
       let minX = marginX;
       let maxX = w - marginX;
@@ -744,11 +900,11 @@
       let x = minX + Math.random() * (maxX - minX);
       let y = minY + Math.random() * (maxY - minY);
 
-      if (state.target && Math.hypot(x - state.target.x, y - state.target.y) < state.targetRadius * 2.2) {
+      if (state.target && Math.hypot(x - state.target.x, y - state.target.y) < radius * 2.2) {
         x = w - x;
       }
 
-      state.target = { x, y, r: state.targetRadius, pulse: 0 };
+      state.target = { x, y, r: radius, pulse: 0 };
       state.targetSpawnTime = performance.now();
     }
 
@@ -820,18 +976,31 @@
       else state.metrics.zones.infDir += 1;
 
       playHitSound();
-      for (let i = 0; i < 12; i++) {
-        const angle = (Math.PI * 2 * i) / 12;
-        const speed = 2.2 + Math.random() * 4;
-        state.particles.push({
-          x: state.target.x,
-          y: state.target.y,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed,
-          alpha: 1,
-          color: crossed ? '#fbbf24' : '#4ade80'
-        });
+
+      // Onda de impacto visual (excelente retorno no projetor mesmo sem áudio)
+      state.shockwaves.push({
+        x: state.target.x,
+        y: state.target.y,
+        r: state.target.r,
+        alpha: 0.95,
+        color: crossed ? '#facc15' : '#4ade80'
+      });
+
+      if (!state.ecoThrottle) {
+        for (let i = 0; i < 10; i++) {
+          const angle = (Math.PI * 2 * i) / 10;
+          const speed = 2.2 + Math.random() * 3.8;
+          state.particles.push({
+            x: state.target.x,
+            y: state.target.y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            alpha: 1,
+            color: crossed ? '#fbbf24' : '#4ade80'
+          });
+        }
       }
+
       state.floatingTexts.push({
         x: state.target.x,
         y: state.target.y - 10,
@@ -858,43 +1027,56 @@
       ctx.closePath();
     }
 
-    // Loop 2: Renderização fluida a 60 FPS
+    // Loop de renderização fluido
     function renderLoop() {
       if (!state.isRunning) return;
 
       const now = performance.now();
       state.renderFrameCount += 1;
+
       if (now - state.lastPerfUpdate >= 1000) {
         state.currentFps = state.renderFrameCount;
-        state.currentAiHz = state.aiFrameCount;
         state.renderFrameCount = 0;
-        state.aiFrameCount = 0;
         state.lastPerfUpdate = now;
         document.getElementById('hudFps').textContent = state.currentFps;
-        document.getElementById('hudAiHz').textContent = state.currentAiHz;
+
+        // Governador Adaptativo: ativa modo ECO se o aparelho cair abaixo de 28 FPS
+        if (state.currentFps < 28) {
+          state.lowFpsStreak += 1;
+          if (state.lowFpsStreak >= 2 && !state.ecoThrottle) {
+            state.ecoThrottle = true;
+            document.getElementById('hudEcoBadge').classList.remove('hidden');
+          }
+        } else {
+          state.lowFpsStreak = 0;
+        }
       }
 
       const w = canvasEl.width;
       const h = canvasEl.height;
+      const dr = state.drawRect;
 
-      // Desenha vídeo direto da câmera em 60 FPS
+      // 1. Vídeo proporcional sem esticar
       if (videoEl.readyState >= 2) {
         ctx.save();
         if (state.mirror) {
           ctx.translate(w, 0);
           ctx.scale(-1, 1);
+          ctx.drawImage(videoEl, w - (dr.x + dr.w), dr.y, dr.w, dr.h);
+        } else {
+          ctx.drawImage(videoEl, dr.x, dr.y, dr.w, dr.h);
         }
-        ctx.drawImage(videoEl, 0, 0, w, h);
         ctx.restore();
       } else {
         ctx.fillStyle = '#052e16';
         ctx.fillRect(0, 0, w, h);
       }
 
-      ctx.fillStyle = 'rgba(5, 46, 22, 0.20)';
+      // Escurecimento de contraste (mais intenso no Modo Projetor para não estourar na parede)
+      ctx.fillStyle = state.projectorMode ? 'rgba(2, 20, 10, 0.52)' : 'rgba(5, 46, 22, 0.22)';
       ctx.fillRect(0, 0, w, h);
 
-      const landmarks = state.lastLandmarks;
+      const landmarks = state.smoothedLandmarks;
       const personDetected = !!(landmarks && landmarks.length > 0 && (now - state.lastAiUpdateTime < 1500));
 
       if (personDetected) {
@@ -902,12 +1084,12 @@
 
         if (state.focusMode === 'midline') {
           ctx.save();
-          ctx.setLineDash([8, 8]);
-          ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
-          ctx.lineWidth = 2;
+          ctx.setLineDash([10, 8]);
+          ctx.strokeStyle = state.projectorMode ? 'rgba(250, 204, 21, 0.8)' : 'rgba(250, 204, 21, 0.45)';
+          ctx.lineWidth = state.projectorMode ? 3.5 : 2;
           ctx.beginPath();
-          ctx.moveTo(midlineX, 55);
-          ctx.lineTo(midlineX, h - 18);
+          ctx.moveTo(midlineX, 50);
+          ctx.lineTo(midlineX, h - 16);
           ctx.stroke();
           ctx.restore();
         }
@@ -916,8 +1098,8 @@
           [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
           [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]
         ];
-        ctx.strokeStyle = 'rgba(134, 239, 172, 0.55)';
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = state.projectorMode ? 'rgba(163, 230, 53, 0.85)' : 'rgba(134, 239, 172, 0.55)';
+        ctx.lineWidth = state.projectorMode ? 4.5 : 2.5;
         connections.forEach(([a, b]) => {
           const lmA = landmarks[a];
           const lmB = landmarks[b];
@@ -930,60 +1112,77 @@
         });
 
         const effectors = getActiveEffectors(landmarks);
+        const markerR = state.projectorMode ? 16 : 12;
+        const hitPad = state.projectorMode ? 18 : 14;
         let hitTriggered = false;
 
         effectors.forEach(eff => {
           ctx.beginPath();
-          ctx.arc(eff.x, eff.y, 12, 0, Math.PI * 2);
-          ctx.fillStyle = eff.side === 'right' ? 'rgba(56, 189, 248, 0.88)' : 'rgba(251, 191, 36, 0.88)';
+          ctx.arc(eff.x, eff.y, markerR, 0, Math.PI * 2);
+          ctx.fillStyle = eff.side === 'right' ? '#38bdf8' : '#fbbf24';
           ctx.fill();
-          ctx.lineWidth = 2;
+          ctx.lineWidth = state.projectorMode ? 3.5 : 2;
           ctx.strokeStyle = '#ffffff';
           ctx.stroke();
 
           if (!hitTriggered && state.target) {
             const dist = Math.hypot(eff.x - state.target.x, eff.y - state.target.y);
-            if (dist <= state.target.r + 16) {
+            if (dist <= state.target.r + hitPad) {
               hitTriggered = true;
               registerHit(eff, midlineX);
             }
           }
         });
       } else {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-        drawRoundedBox(w / 2 - 175, h - 68, 350, 40, 10);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+        drawRoundedBox(w / 2 - 175, h - 62, 350, 38, 10);
         ctx.fill();
         ctx.fillStyle = '#fde047';
         ctx.font = 'bold 13px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('Posicione o paciente visível na câmera', w / 2, h - 43);
+        ctx.fillText('Posicione o paciente visível na câmera', w / 2, h - 39);
       }
 
-      // Alvo Terapêutico
+      // Alvo Terapêutico (com contraste reforçado no Modo Projetor)
       if (state.target) {
-        state.target.pulse = (state.target.pulse + 0.08) % (Math.PI * 2);
+        state.target.pulse = (state.target.pulse + 0.09) % (Math.PI * 2);
         const outerR = state.target.r + Math.sin(state.target.pulse) * 5;
 
         ctx.beginPath();
-        ctx.arc(state.target.x, state.target.y, outerR + 7, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
+        ctx.arc(state.target.x, state.target.y, outerR + (state.projectorMode ? 10 : 7), 0, Math.PI * 2);
+        ctx.fillStyle = state.projectorMode ? 'rgba(163, 230, 53, 0.36)' : 'rgba(34, 197, 94, 0.25)';
         ctx.fill();
 
         ctx.beginPath();
         ctx.arc(state.target.x, state.target.y, state.target.r, 0, Math.PI * 2);
-        ctx.fillStyle = '#16a34a';
+        ctx.fillStyle = state.projectorMode ? '#22c55e' : '#16a34a';
         ctx.fill();
-        ctx.lineWidth = 3.5;
-        ctx.strokeStyle = '#dcfce7';
+        ctx.lineWidth = state.projectorMode ? 5 : 3.5;
+        ctx.strokeStyle = state.projectorMode ? '#fef08a' : '#dcfce7';
         ctx.stroke();
 
         ctx.beginPath();
-        ctx.arc(state.target.x, state.target.y, state.target.r * 0.35, 0, Math.PI * 2);
+        ctx.arc(state.target.x, state.target.y, state.target.r * 0.36, 0, Math.PI * 2);
         ctx.fillStyle = '#ffffff';
         ctx.fill();
       }
 
-      // Partículas e Feedbacks
+      // Ondas de Impacto (Shockwaves)
+      state.shockwaves = state.shockwaves.filter(sw => sw.alpha > 0.05);
+      state.shockwaves.forEach(sw => {
+        sw.r += 4.5;
+        sw.alpha *= 0.88;
+        ctx.save();
+        ctx.globalAlpha = sw.alpha;
+        ctx.strokeStyle = sw.color;
+        ctx.lineWidth = state.projectorMode ? 5 : 3;
+        ctx.beginPath();
+        ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      // Partículas
       state.particles = state.particles.filter(p => p.alpha > 0.05);
       state.particles.forEach(p => {
         p.x += p.vx;
@@ -997,12 +1196,13 @@
       });
       ctx.globalAlpha = 1;
 
+      // Feedback textual
       state.floatingTexts = state.floatingTexts.filter(ft => ft.alpha > 0.05);
       state.floatingTexts.forEach(ft => {
         ft.y -= 1.1;
         ft.alpha *= 0.95;
         ctx.globalAlpha = ft.alpha;
-        ctx.font = 'bold 15px system-ui, sans-serif';
+        ctx.font = state.projectorMode ? 'bold 18px system-ui, sans-serif' : 'bold 14px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = ft.color;
         ctx.fillText(ft.text, ft.x, ft.y);
@@ -1026,10 +1226,7 @@
       if (state.renderFrameId) cancelAnimationFrame(state.renderFrameId);
       if (state.aiLoopTimer) clearTimeout(state.aiLoopTimer);
       stopCameraStream();
-
-      if (document.fullscreenElement) {
-        document.exitFullscreen().catch(() => {});
-      }
+      releaseScreenLocks();
 
       sessionHud.classList.add('hidden');
       if (!stoppedEarly) playFinishSound();
@@ -1111,7 +1308,7 @@ INDICADORES BIOMECÂNICOS E VISOMOTORES:
     });
 
     // =========================================================================
-    // HISTÓRICO OFFLINE (LOCALSTORAGE)
+    // HISTÓRICO OFFLINE
     // =========================================================================
     const STORAGE_KEY = 'theraplay_sessions_v1';
 
@@ -1127,10 +1324,10 @@ INDICADORES BIOMECÂNICOS E VISOMOTORES:
       const container = document.getElementById('historyList');
       const list = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
       if (list.length === 0) {
-        container.innerHTML = '<p class="text-slate-400 text-center py-8">Nenhuma sessão registrada neste tablet ainda.</p>';
+        container.innerHTML = '<p class="text-slate-400 text-center py-8">Nenhuma sessão registrada neste aparelho ainda.</p>';
       } else {
         container.innerHTML = list.map((item, idx) => `
-          <div class="p-3 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-between gap-2">
+          <div class="p-2.5 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-between gap-2">
             <div>
               <div class="font-bold text-white">${item.patient} <span class="text-slate-400 font-normal">• ${item.date}</span></div>
               <div class="text-emerald-400 mt-0.5">Acertos: ${item.score} • Reação: ${item.avgMs || '--'}ms • Simetria: ${item.symmetry}% • Cruz.: ${item.crossings}</div>
