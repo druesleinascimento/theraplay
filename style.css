@@ -15,18 +15,18 @@ body {
   padding: 0;
   width: 100%;
   height: 100vh;
-  height: 100dvh; /* Altura dinâmica real descontando barras do navegador mobile */
+  height: 100dvh;
   overflow: hidden;
   background-color: #052e16;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
 ::-webkit-scrollbar {
-  width: 5px;
+  width: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.04);
 }
 
 ::-webkit-scrollbar-thumb {
@@ -34,7 +34,23 @@ body {
   border-radius: 9999px;
 }
 
-/* Guarda automática de orientação: exige modo horizontal em celulares e tablets */
+/* Transição suave entre telas */
+.app-screen {
+  animation: screenFadeIn 0.22s ease-out;
+}
+
+@keyframes screenFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Exige orientação horizontal em celulares e tablets */
 #rotateOverlay {
   display: none;
 }
@@ -44,4 +60,3 @@ body {
     display: flex;
   }
 }
-
