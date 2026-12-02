@@ -13,6 +13,7 @@
   let isProcessingFrame = false;
   let cancelRequested = false;
   let isFinishing = false;
+  let isStartingArena = false;
 
   let timerInterval = null;
   let renderFrameId = null;
@@ -53,7 +54,22 @@
       }
     } catch (e) {}
 
-    updateFullscreenBannerVisibility();
+    updateFullscreenDockUi();
+  }
+
+  async function exitAppFullscreen() {
+    try {
+      if (isFullscreenActive()) {
+        const exit =
+          document.exitFullscreen ||
+          document.webkitExitFullscreen ||
+          document.msExitFullscreen;
+        if (exit) {
+          await exit.call(document);
+        }
+      }
+    } catch (e) {}
+    updateFullscreenDockUi();
   }
 
   async function acquireWakeLock() {
@@ -94,57 +110,77 @@
   }
 
   // =========================================================================
-  // BANNER DE PERMISSÃO / ATIVAÇÃO DE TELA CHEIA AO INICIAR NO NAVEGADOR
+  // CONTROLE COMPACTO DE TELA CHEIA NOS MENUS ([ EXPANDIR | X ])
   // =========================================================================
-  function injectFullscreenPromptBanner() {
-    if (document.getElementById('tpFullscreenBanner')) return;
+  function injectFullscreenDock() {
+    if (document.getElementById('tpFullscreenDock')) return;
 
-    const banner = document.createElement('div');
-    banner.id = 'tpFullscreenBanner';
-    banner.className =
-      'fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-xl bg-slate-900/95 backdrop-blur-md border border-emerald-400/70 rounded-2xl p-3.5 shadow-2xl flex items-center justify-between gap-3';
-    banner.innerHTML = `
-      <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center shrink-0 text-emerald-300 font-black text-sm">
-          ⛶
-        </div>
-        <div class="min-w-0">
-          <div class="text-xs sm:text-sm font-extrabold text-white truncate">Modo Aplicativo (Tela Cheia)</div>
-          <div class="text-[11px] text-slate-300 leading-tight">Ocultar abas e barras do navegador durante a terapia.</div>
-        </div>
-      </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btnConfirmFullscreen" type="button" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow cursor-pointer">
-          Ativar Tela Cheia
-        </button>
-        <button id="btnDismissFullscreen" type="button" class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer">
-          Agora não
-        </button>
-      </div>
+    const dock = document.createElement('div');
+    dock.id = 'tpFullscreenDock';
+    dock.className =
+      'fixed bottom-3 right-3 z-40 flex items-center gap-1 p-1 rounded-full bg-slate-900/85 backdrop-blur-md border border-slate-700/80 shadow-xl transition-opacity duration-200';
+    dock.innerHTML = `
+      <button id="btnDockEnterFs" type="button" title="Entrar em Tela Cheia" aria-label="Entrar em Tela Cheia"
+        class="w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+        </svg>
+      </button>
+      <button id="btnDockExitFs" type="button" title="Sair da Tela Cheia" aria-label="Sair da Tela Cheia"
+        class="w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
     `;
 
-    document.body.appendChild(banner);
+    document.body.appendChild(dock);
 
-    document.getElementById('btnConfirmFullscreen').addEventListener('click', async () => {
-      View.initAudio();
-      await requestAppFullscreen();
-      banner.classList.add('hidden');
+    document.getElementById('btnDockEnterFs').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!isFullscreenActive()) {
+        View.initAudio();
+        requestAppFullscreen();
+      }
     });
 
-    document.getElementById('btnDismissFullscreen').addEventListener('click', () => {
-      banner.classList.add('hidden');
+    document.getElementById('btnDockExitFs').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (isFullscreenActive()) {
+        exitAppFullscreen();
+      }
     });
 
-    document.addEventListener('fullscreenchange', updateFullscreenBannerVisibility);
-    document.addEventListener('webkitfullscreenchange', updateFullscreenBannerVisibility);
-    updateFullscreenBannerVisibility();
+    document.addEventListener('fullscreenchange', updateFullscreenDockUi);
+    document.addEventListener('webkitfullscreenchange', updateFullscreenDockUi);
+    updateFullscreenDockUi();
   }
 
-  function updateFullscreenBannerVisibility() {
-    const banner = document.getElementById('tpFullscreenBanner');
-    if (!banner) return;
-    if (isFullscreenActive()) {
-      banner.classList.add('hidden');
+  function updateFullscreenDockUi() {
+    const dock = document.getElementById('tpFullscreenDock');
+    if (!dock) return;
+
+    const inArenaOrLoading =
+      isStartingArena ||
+      Model.state.phase === 'calibrating' ||
+      Model.state.phase === 'playing';
+
+    dock.classList.toggle('hidden', inArenaOrLoading);
+
+    const fsActive = isFullscreenActive();
+    const enterBtn = document.getElementById('btnDockEnterFs');
+    const exitBtn = document.getElementById('btnDockExitFs');
+
+    if (enterBtn) {
+      enterBtn.className = !fsActive
+        ? 'w-8 h-8 rounded-full flex items-center justify-center bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30 active:scale-95 transition cursor-pointer'
+        : 'w-8 h-8 rounded-full flex items-center justify-center text-slate-600 opacity-45 cursor-default';
+    }
+
+    if (exitBtn) {
+      exitBtn.className = fsActive
+        ? 'w-8 h-8 rounded-full flex items-center justify-center bg-rose-500/20 border border-rose-400/60 text-rose-300 hover:bg-rose-500/30 active:scale-95 transition cursor-pointer'
+        : 'w-8 h-8 rounded-full flex items-center justify-center text-slate-600 opacity-45 cursor-default';
     }
   }
 
@@ -152,13 +188,13 @@
   // NAVEGAÇÃO ENTRE AS TELAS DO APLICATIVO
   // =========================================================================
   function goToPostureScreen() {
-    requestAppFullscreen();
     if (inputPatientEl) {
       inputPatientEl.blur();
       Model.state.patientName = inputPatientEl.value.trim() || 'Paciente';
     }
     window.scrollTo(0, 0);
     View.showScreen('screen-posture');
+    updateFullscreenDockUi();
   }
 
   document.getElementById('btnGoPosture').addEventListener('click', goToPostureScreen);
@@ -174,11 +210,11 @@
 
   document.getElementById('btnBackHome').addEventListener('click', () => {
     View.showScreen('screen-home');
+    updateFullscreenDockUi();
   });
 
   document.querySelectorAll('.posture-card').forEach(card => {
     card.addEventListener('click', () => {
-      requestAppFullscreen();
       const seg = card.dataset.seg;
       Model.state.segmentMode = seg;
       const cfg = Model.SESSION_CONFIGS[seg];
@@ -188,11 +224,13 @@
       View.renderSetupScreen(Model);
       bindFocusCardsEvents();
       View.showScreen('screen-setup');
+      updateFullscreenDockUi();
     });
   });
 
   document.getElementById('btnBackPosture').addEventListener('click', () => {
     View.showScreen('screen-posture');
+    updateFullscreenDockUi();
   });
 
   function bindFocusCardsEvents() {
@@ -240,14 +278,17 @@
 
   document.getElementById('btnCancelLoading').addEventListener('click', () => {
     cancelRequested = true;
+    isStartingArena = false;
     stopCameraStreamSafe();
     View.setLoadingVisible(false);
     View.showScreen('screen-setup');
+    updateFullscreenDockUi();
   });
 
   document.getElementById('btnCancelCalibration').addEventListener('click', () => {
     stopAllLoopsAndHardware();
     View.showScreen('screen-setup');
+    updateFullscreenDockUi();
   });
 
   document.getElementById('btnForceUnlock').addEventListener('click', () => {
@@ -260,6 +301,7 @@
 
   document.getElementById('btnReportHome').addEventListener('click', () => {
     View.showScreen('screen-home');
+    updateFullscreenDockUi();
   });
 
   document.getElementById('btnCopyReport').addEventListener('click', () => {
@@ -274,7 +316,6 @@
   });
 
   function openHistory() {
-    requestAppFullscreen();
     View.renderHistoryModal(Model.getHistory(), (item) => {
       copyTextSafe(item.report);
     });
@@ -318,6 +359,7 @@
 
   function stopAllLoopsAndHardware() {
     Model.state.phase = 'idle';
+    isStartingArena = false;
     if (timerInterval) {
       clearInterval(timerInterval);
       timerInterval = null;
@@ -333,6 +375,7 @@
     stopCameraStreamSafe();
     releaseWakeLock();
     View.setArenaHudMode('none');
+    updateFullscreenDockUi();
   }
 
   async function waitForValidVideoFrame(timeoutMs = 10000) {
@@ -386,6 +429,7 @@
     Model.state.audioEnabled = document.getElementById('chkAudio').checked;
     cancelRequested = false;
     isFinishing = false;
+    isStartingArena = true;
 
     const camW = Model.state.qualityMode === 'ultra' ? 320 : 480;
     const camH = Model.state.qualityMode === 'ultra' ? 240 : 360;
@@ -393,6 +437,7 @@
     View.initAudio();
     await requestAppFullscreen();
     await acquireWakeLock();
+    updateFullscreenDockUi();
     View.showScreen('screen-arena');
     View.setLoadingVisible(true);
     View.updateLoadingUi('Iniciando TheraPlay...', `Passo 1/3: Abrindo câmera (${camW}×${camH})...`, 25);
@@ -411,6 +456,8 @@
 
       if (cancelRequested) {
         stream.getTracks().forEach(t => t.stop());
+        isStartingArena = false;
+        updateFullscreenDockUi();
         return;
       }
 
@@ -423,17 +470,24 @@
 
       View.updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Preparando trava de referência postural...', 82);
       await ensureMediaPipeReady();
-      if (cancelRequested) return;
+      if (cancelRequested) {
+        isStartingArena = false;
+        updateFullscreenDockUi();
+        return;
+      }
 
       View.updateLoadingUi('Sensor Pronto!', 'Iniciando rastreamento postural...', 100);
       setTimeout(() => {
+        isStartingArena = false;
         View.setLoadingVisible(false);
         beginCalibrationPhase();
       }, 150);
     } catch (err) {
+      isStartingArena = false;
       stopCameraStreamSafe();
       View.setLoadingVisible(false);
       View.showScreen('screen-setup');
+      updateFullscreenDockUi();
       alert('Não foi possível iniciar a câmera:\n\n' + (err.message || err));
     }
   }
@@ -450,6 +504,7 @@
     st.baseline.calibrated = false;
 
     isProcessingFrame = false;
+    updateFullscreenDockUi();
     View.setArenaHudMode('calibrating');
     View.renderCalibrationBadges(Model);
     View.updateCalibrationProgress(0, 'Posicione o paciente à frente da câmera...', false);
@@ -472,6 +527,7 @@
 
     Model.resetSessionState();
     st.phase = 'playing';
+    updateFullscreenDockUi();
 
     View.setArenaHudMode('playing');
     View.applyProjectorHudStyle(st.projectorMode);
@@ -536,6 +592,7 @@
       }
     } finally {
       View.showScreen('screen-report');
+      updateFullscreenDockUi();
       isFinishing = false;
     }
   }
@@ -661,7 +718,7 @@
   View.updateTargetSizePills(Model.state.targetScale);
   View.updateHardwareLabels(Model.state);
   View.showScreen('screen-home');
-  injectFullscreenPromptBanner();
+  injectFullscreenDock();
 
   const statusBadge = document.getElementById('scriptStatusBadge');
   if (statusBadge) {
