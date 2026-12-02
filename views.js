@@ -1,33 +1,42 @@
 window.TheraView = (function () {
   const SCREENS = ['screen-home', 'screen-posture', 'screen-setup', 'screen-arena', 'screen-report'];
   const canvasEl = document.getElementById('gameCanvas');
-  const ctx = canvasEl.getContext('2d', { alpha: false });
+  let ctx = null;
+  if (canvasEl) {
+    try {
+      ctx = canvasEl.getContext('2d', { alpha: false }) || canvasEl.getContext('2d');
+    } catch (e) {
+      ctx = canvasEl.getContext('2d');
+    }
+  }
   let audioCtx = null;
 
-  // Injeta ícone e manifesto PWA em verde folha
+  // Injeta ícone e manifesto PWA com proteção contra bloqueios de WebView
   (function initPwaManifest() {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="110" fill="#15803d"/><circle cx="256" cy="150" r="44" fill="#dcfce7"/><path d="M136 235 Q256 205 376 235" stroke="#4ade80" stroke-width="34" stroke-linecap="round" fill="none"/><path d="M256 215 L256 325 M256 325 L190 425 M256 325 L322 425" stroke="#ffffff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
-    const iconUrl = 'data:image/svg+xml;base64,' + btoa(svg);
+    try {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="110" fill="#15803d"/><circle cx="256" cy="150" r="44" fill="#dcfce7"/><path d="M136 235 Q256 205 376 235" stroke="#4ade80" stroke-width="34" stroke-linecap="round" fill="none"/><path d="M256 215 L256 325 M256 325 L190 425 M256 325 L322 425" stroke="#ffffff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
+      const iconUrl = 'data:image/svg+xml;base64,' + btoa(svg);
 
-    const link = document.createElement('link');
-    link.rel = 'icon';
-    link.href = iconUrl;
-    document.head.appendChild(link);
+      const link = document.createElement('link');
+      link.rel = 'icon';
+      link.href = iconUrl;
+      document.head.appendChild(link);
 
-    const manifest = {
-      name: 'TheraPlay — Fisioterapia Interativa',
-      short_name: 'TheraPlay',
-      start_url: window.location.href,
-      display: 'standalone',
-      orientation: 'landscape',
-      background_color: '#052e16',
-      theme_color: '#15803d',
-      icons: [{ src: iconUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' }]
-    };
-    const mLink = document.createElement('link');
-    mLink.rel = 'manifest';
-    mLink.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' }));
-    document.head.appendChild(mLink);
+      const manifest = {
+        name: 'TheraPlay — Fisioterapia Interativa',
+        short_name: 'TheraPlay',
+        start_url: window.location.href,
+        display: 'standalone',
+        orientation: 'landscape',
+        background_color: '#052e16',
+        theme_color: '#15803d',
+        icons: [{ src: iconUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' }]
+      };
+      const mLink = document.createElement('link');
+      mLink.rel = 'manifest';
+      mLink.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' }));
+      document.head.appendChild(mLink);
+    } catch (e) {}
   })();
 
   function showScreen(screenId) {
@@ -37,6 +46,7 @@ window.TheraView = (function () {
       if (id === screenId) {
         el.classList.remove('hidden');
         if (id !== 'screen-arena') el.classList.add('flex');
+        el.scrollTop = 0;
       } else {
         el.classList.add('hidden');
         el.classList.remove('flex');
@@ -63,7 +73,7 @@ window.TheraView = (function () {
 
       return `
         <button type="button" data-focus="${opt.value}"
-          class="focus-card w-full text-left p-3 rounded-2xl border-2 transition flex items-start gap-3 ${borderCls}">
+          class="focus-card w-full text-left p-2.5 sm:p-3 rounded-2xl border-2 transition flex items-start gap-2.5 cursor-pointer ${borderCls}">
           <span class="w-4 h-4 rounded-full border-2 mt-0.5 shrink-0 ${dotCls}"></span>
           <div>
             <div class="text-xs sm:text-sm font-extrabold text-white">${opt.title}</div>
@@ -78,8 +88,8 @@ window.TheraView = (function () {
     document.querySelectorAll('.dur-btn').forEach(btn => {
       const isSelected = parseInt(btn.dataset.sec, 10) === sec;
       btn.className = isSelected
-        ? 'dur-btn py-2 rounded-xl text-xs font-extrabold bg-emerald-600 border border-emerald-400 text-white shadow'
-        : 'dur-btn py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300';
+        ? 'dur-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-emerald-600 border border-emerald-400 text-white shadow'
+        : 'dur-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300';
     });
   }
 
@@ -87,8 +97,8 @@ window.TheraView = (function () {
     document.querySelectorAll('.size-btn').forEach(btn => {
       const isSelected = Math.abs(parseFloat(btn.dataset.scale) - scale) < 0.001;
       btn.className = isSelected
-        ? 'size-btn py-2 rounded-xl text-xs font-extrabold bg-emerald-600 border border-emerald-400 text-white shadow'
-        : 'size-btn py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300';
+        ? 'size-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-emerald-600 border border-emerald-400 text-white shadow'
+        : 'size-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300';
     });
   }
 
@@ -207,10 +217,8 @@ window.TheraView = (function () {
     return { w: canvasEl.width, h: canvasEl.height };
   }
 
-  // =========================================================================
-  // RENDERIZAÇÃO DO ESQUELETO, ALVOS E EFEITOS NO CANVAS
-  // =========================================================================
   function drawSkeleton(model, landmarks, isCalibration) {
+    if (!ctx) return;
     const st = model.state;
     let conns = [];
     if (st.segmentMode === 'upper_body') {
@@ -280,6 +288,7 @@ window.TheraView = (function () {
   }
 
   function renderArenaFrame(model, videoEl, personDetected, onEffectorTick) {
+    if (!ctx) return;
     const st = model.state;
     const w = canvasEl.width;
     const h = canvasEl.height;
@@ -317,7 +326,6 @@ window.TheraView = (function () {
       return;
     }
 
-    // Modo Jogo Ativo
     if (personDetected) {
       const axisX = model.getBodyAxisX(landmarks, w);
 
@@ -371,7 +379,6 @@ window.TheraView = (function () {
       ctx.fillText('Retorne ao campo de visão da câmera', w / 2, h - 40);
     }
 
-    // Desenho do Alvo (Verde = MÃO | Âmbar = PÉ / JOELHO)
     const t = st.target;
     if (t) {
       const isUpper = t.limbType === 'upper';
@@ -403,7 +410,6 @@ window.TheraView = (function () {
       ctx.textBaseline = 'alphabetic';
     }
 
-    // Ondas de Impacto
     st.shockwaves = st.shockwaves.filter(sw => sw.alpha > 0.05);
     st.shockwaves.forEach(sw => {
       sw.r += 4.5;
@@ -418,7 +424,6 @@ window.TheraView = (function () {
       ctx.restore();
     });
 
-    // Partículas
     st.particles = st.particles.filter(p => p.alpha > 0.05);
     st.particles.forEach(p => {
       p.x += p.vx;
@@ -432,7 +437,6 @@ window.TheraView = (function () {
     });
     ctx.globalAlpha = 1;
 
-    // Textos flutuantes
     st.floatingTexts = st.floatingTexts.filter(ft => ft.alpha > 0.05);
     st.floatingTexts.forEach(ft => {
       ft.y -= 1.1;
@@ -541,4 +545,3 @@ window.TheraView = (function () {
     playTone
   };
 })();
-
