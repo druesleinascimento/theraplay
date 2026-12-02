@@ -1,5 +1,11 @@
 (function (Model, View) {
+  if (!Model || !View) {
+    alert('Erro ao carregar módulos MVC do TheraPlay. Recarregue a página.');
+    return;
+  }
+
   const videoEl = document.getElementById('cameraVideo');
+  const inputPatientEl = document.getElementById('inputPatient');
 
   let poseInstance = null;
   let poseInitialized = false;
@@ -18,10 +24,25 @@
   // =========================================================================
   // NAVEGAÇÃO ENTRE AS TELAS DO APLICATIVO
   // =========================================================================
-  document.getElementById('btnGoPosture').addEventListener('click', () => {
-    Model.state.patientName = document.getElementById('inputPatient').value.trim() || 'Paciente';
+  function goToPostureScreen() {
+    if (inputPatientEl) {
+      inputPatientEl.blur();
+      Model.state.patientName = inputPatientEl.value.trim() || 'Paciente';
+    }
+    window.scrollTo(0, 0);
     View.showScreen('screen-posture');
-  });
+  }
+
+  document.getElementById('btnGoPosture').addEventListener('click', goToPostureScreen);
+
+  if (inputPatientEl) {
+    inputPatientEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        goToPostureScreen();
+      }
+    });
+  }
 
   document.getElementById('btnBackHome').addEventListener('click', () => {
     View.showScreen('screen-home');
@@ -122,7 +143,6 @@
     });
   });
 
-  // Histórico Offline
   function openHistory() {
     View.renderHistoryModal(Model.getHistory(), (item) => {
       navigator.clipboard.writeText(item.report);
@@ -438,7 +458,6 @@
       return;
     }
 
-    // Fase Playing
     let hitTriggered = false;
     const dim = View.getCanvasDimensions();
 
@@ -480,4 +499,3 @@
     statusBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/90 text-emerald-300 border border-emerald-400/40';
   }
 })(window.TheraModel, window.TheraView);
-
