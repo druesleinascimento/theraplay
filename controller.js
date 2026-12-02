@@ -12,6 +12,7 @@
   let mediaStream = null;
   let isProcessingFrame = false;
   let cancelRequested = false;
+  let isFinishing = false;
 
   let timerInterval = null;
   let renderFrameId = null;
@@ -22,9 +23,136 @@
   let lastPerfUpdate = performance.now();
 
   // =========================================================================
+  // UTILITÁRIOS DE TELA CHEIA E ÁREA DE TRANSFERÊNCIA
+  // =========================================================================
+  function isFullscreenActive() {
+    return Boolean(
+      document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      document.msFullscreenElement
+    );
+  }
+
+  async function requestAppFullscreen() {
+    try {
+      const docEl = document.documentElement;
+      if (!isFullscreenActive()) {
+        const req =
+          docEl.requestFullscreen ||
+          docEl.webkitRequestFullscreen ||
+          docEl.msRequestFullscreen;
+        if (req) {
+          await req.call(docEl);
+        }
+      }
+    } catch (e) {}
+
+    try {
+      if (screen.orientation && typeof screen.orientation.lock === 'function') {
+        await screen.orientation.lock('landscape');
+      }
+    } catch (e) {}
+
+    updateFullscreenBannerVisibility();
+  }
+
+  async function acquireWakeLock() {
+    try {
+      if ('wakeLock' in navigator && !wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch (e) {}
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock) {
+      wakeLock.release().catch(() => {});
+      wakeLock = null;
+    }
+  }
+
+  function copyTextSafe(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+    }
+    fallbackCopy(text);
+    return Promise.resolve();
+  }
+
+  function fallbackCopy(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) {}
+  }
+
+  // =========================================================================
+  // BANNER DE PERMISSÃO / ATIVAÇÃO DE TELA CHEIA AO INICIAR NO NAVEGADOR
+  // =========================================================================
+  function injectFullscreenPromptBanner() {
+    if (document.getElementById('tpFullscreenBanner')) return;
+
+    const banner = document.createElement('div');
+    banner.id = 'tpFullscreenBanner';
+    banner.className =
+      'fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-xl bg-slate-900/95 backdrop-blur-md border border-emerald-400/70 rounded-2xl p-3.5 shadow-2xl flex items-center justify-between gap-3';
+    banner.innerHTML = `
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center shrink-0 text-emerald-300 font-black text-sm">
+          ⛶
+        </div>
+        <div class="min-w-0">
+          <div class="text-xs sm:text-sm font-extrabold text-white truncate">Modo Aplicativo (Tela Cheia)</div>
+          <div class="text-[11px] text-slate-300 leading-tight">Ocultar abas e barras do navegador durante a terapia.</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btnConfirmFullscreen" type="button" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow cursor-pointer">
+          Ativar Tela Cheia
+        </button>
+        <button id="btnDismissFullscreen" type="button" class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer">
+          Agora não
+        </button>
+      </div>
+    `;
+
+    document.body.appendChild(banner);
+
+    document.getElementById('btnConfirmFullscreen').addEventListener('click', async () => {
+      View.initAudio();
+      await requestAppFullscreen();
+      banner.classList.add('hidden');
+    });
+
+    document.getElementById('btnDismissFullscreen').addEventListener('click', () => {
+      banner.classList.add('hidden');
+    });
+
+    document.addEventListener('fullscreenchange', updateFullscreenBannerVisibility);
+    document.addEventListener('webkitfullscreenchange', updateFullscreenBannerVisibility);
+    updateFullscreenBannerVisibility();
+  }
+
+  function updateFullscreenBannerVisibility() {
+    const banner = document.getElementById('tpFullscreenBanner');
+    if (!banner) return;
+    if (isFullscreenActive()) {
+      banner.classList.add('hidden');
+    }
+  }
+
+  // =========================================================================
   // NAVEGAÇÃO ENTRE AS TELAS DO APLICATIVO
   // =========================================================================
   function goToPostureScreen() {
+    requestAppFullscreen();
     if (inputPatientEl) {
       inputPatientEl.blur();
       Model.state.patientName = inputPatientEl.value.trim() || 'Paciente';
@@ -50,6 +178,7 @@
 
   document.querySelectorAll('.posture-card').forEach(card => {
     card.addEventListener('click', () => {
+      requestAppFullscreen();
       const seg = card.dataset.seg;
       Model.state.segmentMode = seg;
       const cfg = Model.SESSION_CONFIGS[seg];
@@ -111,7 +240,7 @@
 
   document.getElementById('btnCancelLoading').addEventListener('click', () => {
     cancelRequested = true;
-    stopCameraStream();
+    stopCameraStreamSafe();
     View.setLoadingVisible(false);
     View.showScreen('screen-setup');
   });
@@ -135,17 +264,19 @@
 
   document.getElementById('btnCopyReport').addEventListener('click', () => {
     const ta = document.getElementById('reportTextArea');
-    ta.select();
-    navigator.clipboard.writeText(ta.value).then(() => {
-      const btn = document.getElementById('btnCopyReport');
-      btn.textContent = 'Copiado!';
-      setTimeout(() => { btn.textContent = 'Copiar Evolução'; }, 2000);
-    });
+    if (ta) {
+      copyTextSafe(ta.value).then(() => {
+        const btn = document.getElementById('btnCopyReport');
+        btn.textContent = 'Copiado!';
+        setTimeout(() => { btn.textContent = 'Copiar Evolução'; }, 2000);
+      });
+    }
   });
 
   function openHistory() {
+    requestAppFullscreen();
     View.renderHistoryModal(Model.getHistory(), (item) => {
-      navigator.clipboard.writeText(item.report);
+      copyTextSafe(item.report);
     });
   }
 
@@ -160,51 +291,47 @@
   });
 
   // =========================================================================
-  // HARDWARE, TRAVA DE TELA E MEDIAPIPE POSE
+  // HARDWARE, CÂMERA E MEDIAPIPE POSE
   // =========================================================================
-  async function lockLandscapeAndScreen() {
-    try {
-      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-      }
-    } catch (e) {}
-    try {
-      if (screen.orientation && typeof screen.orientation.lock === 'function') {
-        await screen.orientation.lock('landscape');
-      }
-    } catch (e) {}
-    try {
-      if ('wakeLock' in navigator && !wakeLock) {
-        wakeLock = await navigator.wakeLock.request('screen');
-      }
-    } catch (e) {}
-  }
+  function stopCameraStreamSafe() {
+    const release = () => {
+      try {
+        if (mediaStream) {
+          mediaStream.getTracks().forEach(t => {
+            try { t.stop(); } catch (e) {}
+          });
+          mediaStream = null;
+        }
+        if (videoEl) {
+          videoEl.pause();
+          videoEl.srcObject = null;
+        }
+      } catch (e) {}
+    };
 
-  function releaseScreenLocks() {
-    if (wakeLock) {
-      wakeLock.release().catch(() => {});
-      wakeLock = null;
+    if (isProcessingFrame) {
+      setTimeout(release, 90);
+    } else {
+      release();
     }
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    }
-  }
-
-  function stopCameraStream() {
-    if (mediaStream) {
-      mediaStream.getTracks().forEach(t => t.stop());
-      mediaStream = null;
-    }
-    videoEl.srcObject = null;
   }
 
   function stopAllLoopsAndHardware() {
     Model.state.phase = 'idle';
-    if (timerInterval) clearInterval(timerInterval);
-    if (renderFrameId) cancelAnimationFrame(renderFrameId);
-    if (aiLoopTimer) clearTimeout(aiLoopTimer);
-    stopCameraStream();
-    releaseScreenLocks();
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+    }
+    if (renderFrameId) {
+      cancelAnimationFrame(renderFrameId);
+      renderFrameId = null;
+    }
+    if (aiLoopTimer) {
+      clearTimeout(aiLoopTimer);
+      aiLoopTimer = null;
+    }
+    stopCameraStreamSafe();
+    releaseWakeLock();
     View.setArenaHudMode('none');
   }
 
@@ -237,7 +364,7 @@
         minTrackingConfidence: 0.5
       });
       poseInstance.onResults((results) => {
-        if (Model.state.phase === 'idle') return;
+        if (Model.state.phase !== 'calibrating' && Model.state.phase !== 'playing') return;
         Model.updateSmoothedLandmarks(results.poseLandmarks);
       });
     }
@@ -258,18 +385,20 @@
     Model.state.mirror = document.getElementById('chkMirror').checked;
     Model.state.audioEnabled = document.getElementById('chkAudio').checked;
     cancelRequested = false;
+    isFinishing = false;
 
     const camW = Model.state.qualityMode === 'ultra' ? 320 : 480;
     const camH = Model.state.qualityMode === 'ultra' ? 240 : 360;
 
     View.initAudio();
-    await lockLandscapeAndScreen();
+    await requestAppFullscreen();
+    await acquireWakeLock();
     View.showScreen('screen-arena');
     View.setLoadingVisible(true);
     View.updateLoadingUi('Iniciando TheraPlay...', `Passo 1/3: Abrindo câmera (${camW}×${camH})...`, 25);
 
     try {
-      stopCameraStream();
+      stopCameraStreamSafe();
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: Model.state.cameraFacing },
@@ -302,7 +431,7 @@
         beginCalibrationPhase();
       }, 150);
     } catch (err) {
-      stopCameraStream();
+      stopCameraStreamSafe();
       View.setLoadingVisible(false);
       View.showScreen('screen-setup');
       alert('Não foi possível iniciar a câmera:\n\n' + (err.message || err));
@@ -359,25 +488,63 @@
       if (Model.state.phase !== 'playing') return;
       Model.state.remainingSec -= 1;
       View.updateSessionHud(Model.state);
-      if (Model.state.remainingSec <= 0) finishSession(false);
+      if (Model.state.remainingSec <= 0) {
+        finishSession(false);
+      }
     }, 1000);
   }
 
   function finishSession(stoppedEarly) {
-    stopAllLoopsAndHardware();
-    if (!stoppedEarly) {
-      View.playTone(Model.state.audioEnabled, [523.25, 659.25, 783.99, 1046.5], 'triangle', 0.1, 0.24);
+    if (isFinishing) return;
+    isFinishing = true;
+
+    try {
+      stopAllLoopsAndHardware();
+
+      if (!stoppedEarly) {
+        try {
+          View.playTone(Model.state.audioEnabled, [523.25, 659.25, 783.99, 1046.5], 'triangle', 0.1, 0.24);
+        } catch (e) {}
+      }
+
+      let reportData = null;
+      try {
+        reportData = Model.buildAndSaveReport();
+      } catch (err) {
+        console.error('Erro ao gerar dados do relatório:', err);
+        reportData = {
+          score: Model.state.score || 0,
+          avgAll: 0,
+          symmetryPct: 100,
+          totalSideHits: 0,
+          hitsRight: 0,
+          hitsLeft: 0,
+          extraLabel: 'Linha Média',
+          extraValue: '0',
+          reportText: `RELATÓRIO THERAPLAY\nPaciente: ${Model.state.patientName || 'Paciente'}\nAlcances/Acertos Totais: ${Model.state.score || 0}`
+        };
+      }
+
+      try {
+        View.renderReportScreen(reportData);
+      } catch (err) {
+        console.error('Erro ao preencher elementos do relatório:', err);
+        const ta = document.getElementById('reportTextArea');
+        if (ta && reportData && reportData.reportText) {
+          ta.value = reportData.reportText;
+        }
+      }
+    } finally {
+      View.showScreen('screen-report');
+      isFinishing = false;
     }
-    const reportData = Model.buildAndSaveReport();
-    View.renderReportScreen(reportData);
-    View.showScreen('screen-report');
   }
 
   // =========================================================================
   // LOOPS DE IA E RENDERIZAÇÃO 60 FPS
   // =========================================================================
   async function aiLoop() {
-    if (Model.state.phase === 'idle') return;
+    if (Model.state.phase !== 'calibrating' && Model.state.phase !== 'playing') return;
     if (!isProcessingFrame && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
       isProcessingFrame = true;
       try {
@@ -386,12 +553,14 @@
         isProcessingFrame = false;
       }
     }
-    aiLoopTimer = setTimeout(aiLoop, Model.state.ecoThrottle ? 32 : 6);
+    if (Model.state.phase === 'calibrating' || Model.state.phase === 'playing') {
+      aiLoopTimer = setTimeout(aiLoop, Model.state.ecoThrottle ? 32 : 8);
+    }
   }
 
   function renderLoop() {
     const st = Model.state;
-    if (st.phase === 'idle') return;
+    if (st.phase !== 'calibrating' && st.phase !== 'playing') return;
 
     const now = performance.now();
     renderFrameCount += 1;
@@ -480,7 +649,7 @@
   }
 
   window.addEventListener('resize', () => {
-    if (Model.state.phase !== 'idle') {
+    if (Model.state.phase === 'calibrating' || Model.state.phase === 'playing') {
       View.resizeCanvas(Model, videoEl);
     }
   });
@@ -492,6 +661,7 @@
   View.updateTargetSizePills(Model.state.targetScale);
   View.updateHardwareLabels(Model.state);
   View.showScreen('screen-home');
+  injectFullscreenPromptBanner();
 
   const statusBadge = document.getElementById('scriptStatusBadge');
   if (statusBadge) {
