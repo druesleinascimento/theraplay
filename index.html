@@ -33,54 +33,54 @@
   <!-- =======================================================================
        TELA 1: HUB INICIAL (BOAS-VINDAS & PACIENTE)
        ======================================================================= -->
-  <section id="screen-home" class="app-screen h-full w-full flex flex-col justify-between p-4 sm:p-6">
-    <header class="flex items-center justify-between shrink-0">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-green-700 border border-emerald-300/40 flex items-center justify-center shadow-lg">
-          <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+  <section id="screen-home" class="app-screen h-full w-full flex flex-col justify-between p-3 sm:p-5 overflow-y-auto">
+    <header class="relative z-10 flex items-center justify-between shrink-0 gap-2">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-green-700 border border-emerald-300/40 flex items-center justify-center shadow-lg shrink-0">
+          <svg class="w-5 h-5 sm:w-6 sm:h-6 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
             <circle cx="12" cy="5" r="2.5"/>
             <path stroke-linecap="round" stroke-linejoin="round" d="M5 10c4-1.5 10-1.5 14 0M12 9v6m0 0l-3.5 5.5M12 15l3.5 5.5"/>
           </svg>
         </div>
         <div>
           <div class="flex items-center gap-2">
-            <h1 class="text-lg sm:text-xl font-black tracking-tight text-white">TheraPlay</h1>
-            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-900/80 text-emerald-300 border border-emerald-400/30">v2.0 MVC</span>
+            <h1 class="text-base sm:text-xl font-black tracking-tight text-white">TheraPlay</h1>
+            <span class="text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-900/80 text-emerald-300 border border-emerald-400/30">v2.0 MVC</span>
             <span id="scriptStatusBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-500/40">Carregando</span>
           </div>
-          <p class="text-xs text-emerald-200/80">Gameterapia &amp; Rastreamento Biomecânico</p>
+          <p class="text-[11px] sm:text-xs text-emerald-200/80 hidden sm:block">Gameterapia &amp; Rastreamento Biomecânico</p>
         </div>
       </div>
 
-      <button id="btnHomeHistory" type="button" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-emerald-900/70 text-emerald-200 text-xs font-bold border border-emerald-500/30 shadow flex items-center gap-2">
+      <button id="btnHomeHistory" type="button" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-emerald-900/70 text-emerald-200 text-xs font-bold border border-emerald-500/30 shadow flex items-center gap-1.5 shrink-0">
         <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-        <span>Histórico Clínico</span>
+        <span>Histórico</span>
       </button>
     </header>
 
-    <main class="flex-1 flex items-center justify-center my-2 min-h-0">
-      <div class="w-full max-w-2xl bg-slate-900/85 border border-emerald-600/40 rounded-3xl p-5 sm:p-7 shadow-2xl backdrop-blur-md">
-        <div class="text-center mb-5">
-          <span class="inline-block px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold uppercase tracking-wider mb-2">
+    <main class="relative z-20 flex-1 flex items-center justify-center my-2">
+      <div class="w-full max-w-xl bg-slate-900/95 border border-emerald-600/40 rounded-3xl p-4 sm:p-6 shadow-2xl">
+        <div class="text-center mb-3 sm:mb-4">
+          <span class="hidden sm:inline-block px-3 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10px] font-bold uppercase tracking-wider mb-1.5">
             Sessão Terapêutica Guiada
           </span>
-          <h2 class="text-xl sm:text-2xl font-extrabold text-white">Preparar Novo Atendimento</h2>
-          <p class="text-xs sm:text-sm text-slate-300 mt-1">
+          <h2 class="text-lg sm:text-2xl font-extrabold text-white">Preparar Novo Atendimento</h2>
+          <p class="text-xs text-slate-300 mt-0.5 hidden sm:block">
             Identifique o paciente (opcional) e avance para escolher o enquadramento postural.
           </p>
         </div>
 
-        <div class="max-w-md mx-auto space-y-4">
+        <div class="max-w-md mx-auto space-y-3">
           <div>
-            <label for="inputPatient" class="block text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1.5">
-              Nome ou Código do Paciente (Armazenado Offline)
+            <label for="inputPatient" class="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1">
+              Nome ou Código do Paciente (Offline)
             </label>
-            <input id="inputPatient" type="text" placeholder="Ex.: João S. / Paciente 04"
-              class="w-full px-4 py-3 rounded-2xl bg-slate-950/90 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400 transition" />
+            <input id="inputPatient" type="text" enterkeyhint="go" autocomplete="off" placeholder="Ex.: João S. / Paciente 04"
+              class="w-full px-3.5 py-2.5 sm:py-3 rounded-2xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400" />
           </div>
 
           <button id="btnGoPosture" type="button"
-            class="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 active:scale-[0.99] text-white font-extrabold text-sm sm:text-base tracking-wide shadow-xl shadow-emerald-950/60 flex items-center justify-center gap-2.5 transition">
+            class="w-full py-3 sm:py-3.5 px-5 rounded-2xl bg-gradient-to-r from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 active:scale-[0.99] text-white font-extrabold text-xs sm:text-base tracking-wide shadow-xl flex items-center justify-center gap-2 cursor-pointer">
             <span>ESCOLHER ENQUADRAMENTO</span>
             <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6"/></svg>
           </button>
@@ -88,105 +88,105 @@
       </div>
     </main>
 
-    <footer class="text-center text-[11px] text-emerald-300/60 shrink-0">
-      Processamento de visão computacional 100% local no dispositivo • Nenhuma imagem é gravada ou enviada
+    <footer class="relative z-10 text-center text-[10px] sm:text-[11px] text-emerald-300/60 shrink-0">
+      Processamento 100% local no dispositivo • Nenhuma imagem é gravada ou enviada
     </footer>
   </section>
 
   <!-- =======================================================================
        TELA 2: SELEÇÃO DE ENQUADRAMENTO POSTURAL (CARTÕES VISUAIS GRANDES)
        ======================================================================= -->
-  <section id="screen-posture" class="app-screen hidden h-full w-full flex-col justify-between p-4 sm:p-6">
-    <header class="flex items-center justify-between shrink-0">
-      <button id="btnBackHome" type="button" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-slate-700 flex items-center gap-1.5">
+  <section id="screen-posture" class="app-screen hidden h-full w-full flex-col justify-between p-3 sm:p-5 overflow-y-auto">
+    <header class="relative z-10 flex items-center justify-between shrink-0">
+      <button id="btnBackHome" type="button" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-slate-700 flex items-center gap-1.5">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
         <span>Início</span>
       </button>
 
       <div class="text-center">
         <span class="text-[10px] font-bold uppercase tracking-widest text-emerald-400">Etapa 1 de 2</span>
-        <h2 class="text-base sm:text-xl font-extrabold text-white">Selecione o Enquadramento Postural</h2>
+        <h2 class="text-sm sm:text-xl font-extrabold text-white">Selecione o Enquadramento Postural</h2>
       </div>
 
-      <div class="w-20"></div>
+      <div class="w-16 sm:w-20"></div>
     </header>
 
-    <main class="flex-1 flex items-center justify-center my-2 min-h-0">
-      <div id="postureCardsGrid" class="grid grid-cols-3 gap-3 sm:gap-5 w-full max-w-5xl h-full max-h-[340px]">
+    <main class="relative z-20 flex-1 flex items-center justify-center my-2 min-h-0">
+      <div id="postureCardsGrid" class="grid grid-cols-3 gap-2.5 sm:gap-5 w-full max-w-5xl h-full max-h-[320px]">
         <!-- Cartão 1: Cintura pra Cima -->
         <button type="button" data-seg="upper_body"
-          class="posture-card group text-left p-4 sm:p-5 rounded-3xl bg-slate-900/90 hover:bg-emerald-950/80 border-2 border-slate-700/80 hover:border-emerald-400 flex flex-col justify-between transition-all shadow-xl active:scale-[0.98]">
+          class="posture-card group text-left p-3 sm:p-5 rounded-2xl sm:rounded-3xl bg-slate-900/95 hover:bg-emerald-950/80 border-2 border-slate-700/80 hover:border-emerald-400 flex flex-col justify-between shadow-xl active:scale-[0.98] cursor-pointer">
           <div>
-            <div class="flex items-center justify-between mb-3">
-              <div class="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300">
-                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <div class="flex items-center justify-between mb-2">
+              <div class="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300">
+                <svg class="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                   <circle cx="12" cy="5" r="2.5"/>
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 10c4-1.5 10-1.5 14 0M12 9v7M8 16h8"/>
                 </svg>
               </div>
-              <span class="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-extrabold uppercase">Sentado</span>
+              <span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[9px] sm:text-[10px] font-extrabold uppercase">Sentado</span>
             </div>
-            <h3 class="text-base sm:text-lg font-extrabold text-white group-hover:text-emerald-300 transition">Cintura pra Cima</h3>
-            <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
-              Calibra <strong>Tronco + Membros Superiores</strong>. Ideal para treino sentado de alcance e linha média.
+            <h3 class="text-sm sm:text-lg font-extrabold text-white group-hover:text-emerald-300">Cintura pra Cima</h3>
+            <p class="text-[11px] sm:text-xs text-slate-300 mt-1 leading-snug">
+              Calibra <strong>Tronco + MMSS</strong>. Ideal para treino sentado de alcance e linha média.
             </p>
           </div>
-          <div class="pt-3 border-t border-slate-800 flex items-center justify-between text-[11px] font-bold text-emerald-400">
+          <div class="pt-2 border-t border-slate-800 flex items-center justify-between text-[10px] sm:text-[11px] font-bold text-emerald-400">
             <span>Alvos: MÃO (Verdes)</span>
-            <span>Selecionar →</span>
+            <span>Avançar →</span>
           </div>
         </button>
 
         <!-- Cartão 2: Cintura pra Baixo -->
         <button type="button" data-seg="lower_body"
-          class="posture-card group text-left p-4 sm:p-5 rounded-3xl bg-slate-900/90 hover:bg-amber-950/40 border-2 border-slate-700/80 hover:border-amber-400 flex flex-col justify-between transition-all shadow-xl active:scale-[0.98]">
+          class="posture-card group text-left p-3 sm:p-5 rounded-2xl sm:rounded-3xl bg-slate-900/95 hover:bg-amber-950/40 border-2 border-slate-700/80 hover:border-amber-400 flex flex-col justify-between shadow-xl active:scale-[0.98] cursor-pointer">
           <div>
-            <div class="flex items-center justify-between mb-3">
-              <div class="w-11 h-11 rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300">
-                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <div class="flex items-center justify-between mb-2">
+              <div class="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300">
+                <svg class="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h8M12 7v5m0 0l-3.5 8M12 12l3.5 8"/>
                 </svg>
               </div>
-              <span class="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-extrabold uppercase">Do Ílio pra Baixo</span>
+              <span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[9px] sm:text-[10px] font-extrabold uppercase">Do Ílio pra Baixo</span>
             </div>
-            <h3 class="text-base sm:text-lg font-extrabold text-white group-hover:text-amber-300 transition">Cintura pra Baixo</h3>
-            <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
+            <h3 class="text-sm sm:text-lg font-extrabold text-white group-hover:text-amber-300">Cintura pra Baixo</h3>
+            <p class="text-[11px] sm:text-xs text-slate-300 mt-1 leading-snug">
               Calibra <strong>Quadril (Ílio) + Joelhos + Pés</strong> sem exigir cabeça no quadro.
             </p>
           </div>
-          <div class="pt-3 border-t border-slate-800 flex items-center justify-between text-[11px] font-bold text-amber-400">
-            <span>Alvos: PÉ / JOELHO (Âmbar)</span>
-            <span>Selecionar →</span>
+          <div class="pt-2 border-t border-slate-800 flex items-center justify-between text-[10px] sm:text-[11px] font-bold text-amber-400">
+            <span>Alvos: PÉ / JOELHO</span>
+            <span>Avançar →</span>
           </div>
         </button>
 
         <!-- Cartão 3: Corpo Inteiro -->
         <button type="button" data-seg="full_body"
-          class="posture-card group text-left p-4 sm:p-5 rounded-3xl bg-slate-900/90 hover:bg-emerald-950/80 border-2 border-slate-700/80 hover:border-emerald-400 flex flex-col justify-between transition-all shadow-xl active:scale-[0.98]">
+          class="posture-card group text-left p-3 sm:p-5 rounded-2xl sm:rounded-3xl bg-slate-900/95 hover:bg-emerald-950/80 border-2 border-slate-700/80 hover:border-emerald-400 flex flex-col justify-between shadow-xl active:scale-[0.98] cursor-pointer">
           <div>
-            <div class="flex items-center justify-between mb-3">
-              <div class="w-11 h-11 rounded-2xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300">
-                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <div class="flex items-center justify-between mb-2">
+              <div class="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300">
+                <svg class="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                   <circle cx="12" cy="4" r="2"/>
                   <path stroke-linecap="round" stroke-linejoin="round" d="M5 9c4-1 10-1 14 0M12 8v6m0 0l-3 6m3-6l3 6"/>
                 </svg>
               </div>
-              <span class="px-2.5 py-1 rounded-full bg-sky-500/20 text-sky-300 text-[10px] font-extrabold uppercase">Global</span>
+              <span class="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 text-[9px] sm:text-[10px] font-extrabold uppercase">Global</span>
             </div>
-            <h3 class="text-base sm:text-lg font-extrabold text-white group-hover:text-sky-300 transition">Corpo Inteiro</h3>
-            <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
-              Calibra <strong>Cabeça + Tronco + Membros</strong>. Alvos altos para mãos e baixos para pés (anti-queda).
+            <h3 class="text-sm sm:text-lg font-extrabold text-white group-hover:text-sky-300">Corpo Inteiro</h3>
+            <p class="text-[11px] sm:text-xs text-slate-300 mt-1 leading-snug">
+              Calibra <strong>Cabeça + Tronco + Membros</strong>. Alvos altos para mãos e baixos para pés.
             </p>
           </div>
-          <div class="pt-3 border-t border-slate-800 flex items-center justify-between text-[11px] font-bold text-sky-300">
-            <span>Alvos: MÃO (Alto) + PÉ (Baixo)</span>
-            <span>Selecionar →</span>
+          <div class="pt-2 border-t border-slate-800 flex items-center justify-between text-[10px] sm:text-[11px] font-bold text-sky-300">
+            <span>MÃO (Alto) + PÉ (Baixo)</span>
+            <span>Avançar →</span>
           </div>
         </button>
       </div>
     </main>
 
-    <footer class="text-center text-[11px] text-slate-400 shrink-0">
+    <footer class="relative z-10 text-center text-[10px] sm:text-[11px] text-slate-400 shrink-0">
       Toque em um dos cartões acima para configurar o foco motor da sessão
     </footer>
   </section>
@@ -194,9 +194,9 @@
   <!-- =======================================================================
        TELA 3: FOCO MOTOR & PARÂMETROS RÁPIDOS (SEM MENUS SUSPENSOS)
        ======================================================================= -->
-  <section id="screen-setup" class="app-screen hidden h-full w-full flex-col justify-between p-4 sm:p-5">
-    <header class="flex items-center justify-between shrink-0">
-      <button id="btnBackPosture" type="button" class="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-slate-700 flex items-center gap-1.5">
+  <section id="screen-setup" class="app-screen hidden h-full w-full flex-col justify-between p-3 sm:p-5 overflow-y-auto">
+    <header class="relative z-10 flex items-center justify-between shrink-0">
+      <button id="btnBackPosture" type="button" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-slate-700 flex items-center gap-1.5">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
         <span>Trocar Enquadramento</span>
       </button>
@@ -205,69 +205,69 @@
         <span id="setupPostureBadge" class="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
           Cintura pra Cima
         </span>
-        <h2 class="text-base sm:text-lg font-extrabold text-white mt-0.5">Foco Motor &amp; Ajustes da Sessão</h2>
+        <h2 class="text-sm sm:text-lg font-extrabold text-white mt-0.5">Foco Motor &amp; Ajustes da Sessão</h2>
       </div>
 
-      <div class="w-32 hidden sm:block"></div>
+      <div class="w-24 hidden sm:block"></div>
     </header>
 
-    <main class="flex-1 grid grid-cols-12 gap-4 my-2.5 min-h-0 max-w-6xl w-full mx-auto">
+    <main class="relative z-20 flex-1 grid grid-cols-12 gap-3 sm:gap-4 my-2 min-h-0 max-w-6xl w-full mx-auto">
       <!-- Coluna Esquerda: Cartões de Foco Espacial -->
-      <div class="col-span-7 bg-slate-900/85 border border-slate-800 rounded-3xl p-3.5 flex flex-col min-h-0">
-        <label class="block text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-2 shrink-0">
+      <div class="col-span-7 bg-slate-900/95 border border-slate-800 rounded-2xl sm:rounded-3xl p-3 flex flex-col min-h-0">
+        <label class="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1.5 shrink-0">
           1. Distribuição Espacial dos Alvos
         </label>
         <div id="focusCardsList" class="space-y-2 overflow-y-auto flex-1 pr-1"></div>
       </div>
 
       <!-- Coluna Direita: Tempo, Tamanho e Controles Rápidos -->
-      <div class="col-span-5 bg-slate-900/85 border border-slate-800 rounded-3xl p-3.5 flex flex-col justify-between min-h-0 overflow-y-auto space-y-3">
+      <div class="col-span-5 bg-slate-900/95 border border-slate-800 rounded-2xl sm:rounded-3xl p-3 flex flex-col justify-between min-h-0 overflow-y-auto space-y-2.5">
         <div>
-          <label class="block text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1.5">2. Duração</label>
+          <label class="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1">2. Duração</label>
           <div class="grid grid-cols-5 gap-1.5" id="durationGroup">
-            <button type="button" data-sec="30" class="dur-btn py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">30s</button>
-            <button type="button" data-sec="60" class="dur-btn py-2 rounded-xl text-xs font-extrabold bg-emerald-600 border border-emerald-400 text-white shadow">1m</button>
-            <button type="button" data-sec="120" class="dur-btn py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">2m</button>
-            <button type="button" data-sec="180" class="dur-btn py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">3m</button>
-            <button type="button" data-sec="300" class="dur-btn py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">5m</button>
+            <button type="button" data-sec="30" class="dur-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">30s</button>
+            <button type="button" data-sec="60" class="dur-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-emerald-600 border border-emerald-400 text-white shadow">1m</button>
+            <button type="button" data-sec="120" class="dur-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">2m</button>
+            <button type="button" data-sec="180" class="dur-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">3m</button>
+            <button type="button" data-sec="300" class="dur-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">5m</button>
           </div>
         </div>
 
         <div>
-          <label class="block text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1.5">3. Tamanho do Alvo</label>
+          <label class="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1">3. Tamanho do Alvo</label>
           <div class="grid grid-cols-3 gap-1.5" id="targetSizeGroup">
-            <button type="button" data-scale="0.135" class="size-btn py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">Grande</button>
-            <button type="button" data-scale="0.098" class="size-btn py-2 rounded-xl text-xs font-extrabold bg-emerald-600 border border-emerald-400 text-white shadow">Médio</button>
-            <button type="button" data-scale="0.072" class="size-btn py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">Pequeno</button>
+            <button type="button" data-scale="0.135" class="size-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">Grande</button>
+            <button type="button" data-scale="0.098" class="size-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-emerald-600 border border-emerald-400 text-white shadow">Médio</button>
+            <button type="button" data-scale="0.072" class="size-btn py-1.5 sm:py-2 rounded-xl text-xs font-extrabold bg-slate-800 border border-slate-700 text-slate-300">Pequeno</button>
           </div>
         </div>
 
-        <div class="space-y-2">
-          <label class="block text-[11px] font-bold uppercase tracking-wider text-emerald-400">4. Ambiente &amp; Sensor</label>
+        <div class="space-y-1.5">
+          <label class="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-400">4. Ambiente &amp; Sensor</label>
 
           <div class="grid grid-cols-2 gap-1.5">
             <button id="btnToggleCamera" type="button" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-left">
-              <div class="text-[10px] text-slate-400 font-bold uppercase">Câmera</div>
-              <div id="lblCameraMode" class="text-xs font-extrabold text-white">Frontal (Selfie)</div>
+              <div class="text-[9px] text-slate-400 font-bold uppercase">Câmera</div>
+              <div id="lblCameraMode" class="text-[11px] sm:text-xs font-extrabold text-white">Frontal (Selfie)</div>
             </button>
 
             <button id="btnToggleQuality" type="button" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-left">
-              <div class="text-[10px] text-slate-400 font-bold uppercase">Desempenho IA</div>
-              <div id="lblQualityMode" class="text-xs font-extrabold text-emerald-300">Ultra Leve (60 FPS)</div>
+              <div class="text-[9px] text-slate-400 font-bold uppercase">Desempenho IA</div>
+              <div id="lblQualityMode" class="text-[11px] sm:text-xs font-extrabold text-emerald-300">Ultra Leve (60 FPS)</div>
             </button>
           </div>
 
           <div class="grid grid-cols-3 gap-1.5">
-            <label class="flex items-center justify-center gap-1.5 text-xs font-bold text-slate-200 cursor-pointer bg-slate-800 py-2 rounded-xl border border-slate-700">
-              <input id="chkProjector" type="checkbox" class="accent-emerald-500 w-4 h-4" />
+            <label class="flex items-center justify-center gap-1.5 text-[11px] sm:text-xs font-bold text-slate-200 cursor-pointer bg-slate-800 py-1.5 sm:py-2 rounded-xl border border-slate-700">
+              <input id="chkProjector" type="checkbox" class="accent-emerald-500 w-3.5 h-3.5" />
               <span>Projetor</span>
             </label>
-            <label class="flex items-center justify-center gap-1.5 text-xs font-bold text-slate-200 cursor-pointer bg-slate-800 py-2 rounded-xl border border-slate-700">
-              <input id="chkMirror" type="checkbox" checked class="accent-emerald-500 w-4 h-4" />
+            <label class="flex items-center justify-center gap-1.5 text-[11px] sm:text-xs font-bold text-slate-200 cursor-pointer bg-slate-800 py-1.5 sm:py-2 rounded-xl border border-slate-700">
+              <input id="chkMirror" type="checkbox" checked class="accent-emerald-500 w-3.5 h-3.5" />
               <span>Espelhar</span>
             </label>
-            <label class="flex items-center justify-center gap-1.5 text-xs font-bold text-slate-200 cursor-pointer bg-slate-800 py-2 rounded-xl border border-slate-700">
-              <input id="chkAudio" type="checkbox" checked class="accent-emerald-500 w-4 h-4" />
+            <label class="flex items-center justify-center gap-1.5 text-[11px] sm:text-xs font-bold text-slate-200 cursor-pointer bg-slate-800 py-1.5 sm:py-2 rounded-xl border border-slate-700">
+              <input id="chkAudio" type="checkbox" checked class="accent-emerald-500 w-3.5 h-3.5" />
               <span>Som</span>
             </label>
           </div>
@@ -275,9 +275,9 @@
       </div>
     </main>
 
-    <footer class="max-w-6xl w-full mx-auto shrink-0">
+    <footer class="relative z-20 max-w-6xl w-full mx-auto shrink-0">
       <button id="btnStartSession" type="button"
-        class="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 active:scale-[0.99] text-white font-extrabold text-sm sm:text-base tracking-wide shadow-xl flex items-center justify-center gap-2.5">
+        class="w-full py-3 sm:py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 active:scale-[0.99] text-white font-extrabold text-xs sm:text-base tracking-wide shadow-xl flex items-center justify-center gap-2.5 cursor-pointer">
         <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/></svg>
         <span>CALIBRAR POSTURA E INICIAR EM TELA CHEIA</span>
       </button>
@@ -297,7 +297,7 @@
           ← Voltar
         </button>
 
-        <div class="bg-slate-950/90 border border-emerald-500/50 rounded-2xl px-4 py-2.5 shadow-2xl max-w-xl w-full text-center backdrop-blur-sm">
+        <div class="bg-slate-950/90 border border-emerald-500/50 rounded-2xl px-4 py-2.5 shadow-2xl max-w-xl w-full text-center">
           <div class="flex items-center justify-center gap-2 mb-1">
             <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping"></span>
             <span id="calibSessionTitle" class="text-xs sm:text-sm font-extrabold uppercase tracking-wide text-emerald-300">Trava Postural</span>
@@ -351,7 +351,7 @@
     </div>
 
     <!-- OVERLAY DE CARREGAMENTO -->
-    <div id="loadingOverlay" class="hidden absolute inset-0 bg-slate-950/92 backdrop-blur-md z-40 flex flex-col items-center justify-center p-6 text-center">
+    <div id="loadingOverlay" class="hidden absolute inset-0 bg-slate-950/95 z-40 flex flex-col items-center justify-center p-6 text-center">
       <div class="w-12 h-12 border-4 border-emerald-500/30 border-t-emerald-400 rounded-full animate-spin mb-3"></div>
       <h3 id="loadingTitle" class="text-base font-extrabold text-white mb-1">Preparando Sensor e IA...</h3>
       <p id="loadingStepText" class="text-xs text-emerald-300 max-w-md mb-3">Passo 1/3: Solicitando acesso à câmera...</p>
@@ -367,8 +367,8 @@
   <!-- =======================================================================
        TELA 5: RELATÓRIO BIOMECÂNICO PÓS-SESSÃO
        ======================================================================= -->
-  <section id="screen-report" class="app-screen hidden h-full w-full flex-col justify-between p-4 sm:p-5">
-    <header class="flex items-center justify-between shrink-0 max-w-5xl w-full mx-auto">
+  <section id="screen-report" class="app-screen hidden h-full w-full flex-col justify-between p-3 sm:p-5 overflow-y-auto">
+    <header class="relative z-10 flex items-center justify-between shrink-0 max-w-5xl w-full mx-auto">
       <div>
         <h2 class="text-base sm:text-xl font-extrabold text-white">Relatório Biomecânico da Sessão</h2>
         <p class="text-xs text-emerald-300">Indicadores salvos automaticamente no histórico offline</p>
@@ -378,28 +378,28 @@
       </button>
     </header>
 
-    <main class="flex-1 flex flex-col justify-center gap-3 my-2 min-h-0 max-w-5xl w-full mx-auto overflow-y-auto">
+    <main class="relative z-20 flex-1 flex flex-col justify-center gap-3 my-2 min-h-0 max-w-5xl w-full mx-auto overflow-y-auto">
       <div class="grid grid-cols-4 gap-2.5">
-        <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-800">
+        <div class="p-3 rounded-2xl bg-slate-900/95 border border-slate-800">
           <div class="text-[10px] text-slate-400 font-bold uppercase">Acertos Totais</div>
           <div id="statHits" class="text-xl sm:text-2xl font-black text-emerald-400 mt-0.5">0</div>
         </div>
-        <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-800">
+        <div class="p-3 rounded-2xl bg-slate-900/95 border border-slate-800">
           <div class="text-[10px] text-slate-400 font-bold uppercase">Reação Média</div>
           <div id="statAvgReaction" class="text-xl sm:text-2xl font-black text-white mt-0.5">-- ms</div>
         </div>
-        <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-800">
+        <div class="p-3 rounded-2xl bg-slate-900/95 border border-slate-800">
           <div class="text-[10px] text-slate-400 font-bold uppercase">Simetria Bilateral</div>
           <div id="statSymmetry" class="text-xl sm:text-2xl font-black text-sky-400 mt-0.5">--%</div>
         </div>
-        <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-800">
-          <div id="statExtraLabel" class="text-[10px] text-slate-400 font-bold uppercase">Linha Média</div>
+        <div class="p-3 rounded-2xl bg-slate-900/95 border border-slate-800">
+          <div class="text-[10px] text-slate-400 font-bold uppercase">Linha Média</div>
           <div id="statMidline" class="text-xl sm:text-2xl font-black text-amber-400 mt-0.5">0</div>
         </div>
       </div>
 
       <!-- Barra Visual de Simetria Esquerda vs Direita -->
-      <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-800">
+      <div class="p-3 rounded-2xl bg-slate-900/95 border border-slate-800">
         <div class="flex justify-between text-[11px] font-bold mb-1.5">
           <span id="symmetryLabelLeft" class="text-amber-300">Lado Esquerdo: 0</span>
           <span class="text-slate-400 uppercase text-[10px]">Distribuição Bilateral</span>
@@ -422,7 +422,7 @@
       </div>
     </main>
 
-    <footer class="max-w-5xl w-full mx-auto flex items-center justify-between gap-3 shrink-0">
+    <footer class="relative z-20 max-w-5xl w-full mx-auto flex items-center justify-between gap-3 shrink-0">
       <button id="btnReportHome" type="button" class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-slate-700">
         Voltar ao Início
       </button>
@@ -433,7 +433,7 @@
   </section>
 
   <!-- MODAL DE HISTÓRICO OFFLINE -->
-  <div id="historyModal" class="hidden fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-3">
+  <div id="historyModal" class="hidden fixed inset-0 bg-slate-950/90 z-50 flex items-center justify-center p-3">
     <div class="bg-slate-900 border border-slate-700 rounded-3xl max-w-2xl w-full max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
       <div class="px-5 py-3 bg-slate-800 border-b border-slate-700 flex items-center justify-between shrink-0">
         <h3 class="text-sm font-extrabold text-white">Histórico Local de Sessões</h3>
@@ -448,8 +448,8 @@
   </div>
 
   <!-- ARQUITETURA MVC: MODEL -> VIEW -> CONTROLLER -->
-  <script src="model.js"></script>
-  <script src="view.js"></script>
-  <script src="controller.js"></script>
+  <script src="model.js?v=2.0.1"></script>
+  <script src="view.js?v=2.0.1"></script>
+  <script src="controller.js?v=2.0.1"></script>
 </body>
 </html>
