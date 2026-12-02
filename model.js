@@ -97,7 +97,7 @@ window.TheraModel = (function () {
     audioEnabled: true,
     patientName: '',
 
-    phase: 'idle', // 'idle' | 'calibrating' | 'playing'
+    phase: 'idle',
     remainingSec: 60,
 
     calibHoldStart: 0,
