@@ -7,10 +7,10 @@
   const videoEl = document.getElementById('cameraVideo');
   const inputPatientEl = document.getElementById('inputPatient');
 
-  // Canvas offscreen leve para alimentar o MediaPipe Pose sem rebaixar a resolução HD exibida
+  // Canvas offscreen otimizado (256x144) para evitar gargalo de GPU e eliminar lag da câmera HD
   const aiInputCanvas = document.createElement('canvas');
-  aiInputCanvas.width = 384;
-  aiInputCanvas.height = 216;
+  aiInputCanvas.width = 256;
+  aiInputCanvas.height = 144;
   const aiInputCtx = aiInputCanvas.getContext('2d', { alpha: false });
 
   let poseInstance = null;
@@ -221,6 +221,7 @@
 
   document.querySelectorAll('.posture-card').forEach(card => {
     card.addEventListener('click', () => {
+      if (card.dataset.locked === 'true' || card.disabled) return;
       const seg = card.dataset.seg;
       Model.state.segmentMode = seg;
       const cfg = Model.SESSION_CONFIGS[seg];
@@ -263,7 +264,6 @@
     });
   });
 
-  // Modal de Ajustes Técnicos
   function openSettingsModal() {
     View.updateHardwareLabels(Model.state);
     document.getElementById('settingsModal').classList.remove('hidden');
@@ -295,7 +295,7 @@
   });
 
   // =========================================================================
-  // CONTROLES DE SESSÃO, CALIBRAÇÃO E RELATÓRIO
+  // CONTROLES DE SESSÃO, CALIBRAÇÃO, RELATÓRIO E DIAGNÓSTICO DE DESEMPENHO
   // =========================================================================
   document.getElementById('btnStartSession').addEventListener('click', startSessionFlow);
   document.getElementById('btnRestartSame').addEventListener('click', startSessionFlow);
@@ -344,6 +344,25 @@
     }
   });
 
+  // Botões do modal temporário de Desempenho Técnico
+  document.getElementById('btnOpenPerfReport').addEventListener('click', () => {
+    const summary = Model.getPerfSummary();
+    View.renderPerfModal(summary);
+  });
+
+  document.getElementById('btnClosePerfModal').addEventListener('click', () => {
+    document.getElementById('perfModal').classList.add('hidden');
+  });
+
+  document.getElementById('btnCopyPerfLog').addEventListener('click', () => {
+    const summary = Model.getPerfSummary();
+    copyTextSafe(summary.logText).then(() => {
+      const btn = document.getElementById('btnCopyPerfLog');
+      btn.textContent = 'Log Copiado!';
+      setTimeout(() => { btn.textContent = 'Copiar Log Técnico'; }, 2000);
+    });
+  });
+
   function openHistory() {
     View.renderHistoryModal(Model.getHistory(), (item) => {
       copyTextSafe(item.report);
@@ -361,7 +380,7 @@
   });
 
   // =========================================================================
-  // HARDWARE, CÂMERA HD E MEDIAPIPE POSE DESACOPLADO
+  // HARDWARE, CÂMERA HD E MEDIAPIPE POSE OTIMIZADO
   // =========================================================================
   function stopCameraStreamSafe() {
     const release = () => {
@@ -424,8 +443,9 @@
     const vw = videoEl.videoWidth || 640;
     const vh = videoEl.videoHeight || 360;
     const aspect = vw / vh;
-    aiInputCanvas.width = 384;
-    aiInputCanvas.height = Math.max(216, Math.round(384 / aspect));
+    aiInputCanvas.width = 256;
+    aiInputCanvas.height = Math.max(144, Math.round(256 / aspect));
+    Model.state.perf.aiInputRes = `${aiInputCanvas.width}×${aiInputCanvas.height}`;
     aiInputCtx.drawImage(videoEl, 0, 0, aiInputCanvas.width, aiInputCanvas.height);
   }
 
@@ -474,13 +494,16 @@
     const camW = isHd ? 1280 : 640;
     const camH = isHd ? 720 : 480;
 
+    Model.state.perf.configuredQuality = isHd ? 'HD Nítido (720p)' : 'Equilibrado (480p)';
+    Model.state.perf.cameraFacingLabel = Model.state.cameraFacing === 'user' ? 'Frontal (Selfie)' : 'Traseira (Tripé/TV)';
+
     View.initAudio();
     await requestAppFullscreen();
     await acquireWakeLock();
     updateFullscreenDockUi();
     View.showScreen('screen-arena');
     View.setLoadingVisible(true);
-    View.updateLoadingUi('Iniciando TheraPlay...', `Passo 1/3: Abrindo câmera HD (${camW}×${camH})...`, 25);
+    View.updateLoadingUi('Iniciando TheraPlay...', `Passo 1/3: Abrindo câmera (${camW}×${camH})...`, 25);
 
     try {
       stopCameraStreamSafe();
@@ -513,10 +536,12 @@
       videoEl.srcObject = stream;
       await videoEl.play();
 
-      View.updateLoadingUi('Estabilizando Vídeo...', 'Passo 2/3: Sincronizando imagem em alta definição...', 55);
+      View.updateLoadingUi('Estabilizando Vídeo...', 'Passo 2/3: Sincronizando imagem da câmera...', 55);
       await waitForValidVideoFrame(10000);
 
-      View.updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Preparando trava de extremidades...', 82);
+      Model.state.perf.actualCameraRes = `${videoEl.videoWidth}×${videoEl.videoHeight}`;
+
+      View.updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Preparando trava 90°/90° de membros superiores...', 82);
       await ensureMediaPipeReady();
       if (cancelRequested) {
         isStartingArena = false;
@@ -541,21 +566,32 @@
   }
 
   // =========================================================================
-  // FASE 1: CALIBRAÇÃO POSTURAL GUIADA
+  // FASE 1: CALIBRAÇÃO POSTURAL GUIADA (90°/90° + CABEÇA + ESTERNO + UMBIGO)
   // =========================================================================
   function beginCalibrationPhase() {
     const st = Model.state;
     st.phase = 'calibrating';
     st.smoothedLandmarks = null;
     st.calibHoldStart = 0;
-    st.calibStatus = { head: false, trunk: false, upper: false, pelvis: false, lower: false, allRequiredOk: false };
+    st.calibStatus = {
+      head: false,
+      sternum: false,
+      navel: false,
+      arms90: false,
+      trunk: false,
+      upper: false,
+      pelvis: false,
+      lower: false,
+      allRequiredOk: false,
+      hint: ''
+    };
     st.baseline.calibrated = false;
 
     isProcessingFrame = false;
     updateFullscreenDockUi();
     View.setArenaHudMode('calibrating');
     View.renderCalibrationBadges(Model);
-    View.updateCalibrationProgress(0, 'Posicione os segmentos nos círculos indicados na tela...', false);
+    View.updateCalibrationProgress(0, 'Posicione cabeça, esterno, umbigo e mãos ao alto (90°/90°)...', false);
 
     requestAnimationFrame(() => {
       View.resizeCanvas(Model, videoEl);
@@ -644,21 +680,23 @@
   }
 
   // =========================================================================
-  // LOOPS DE IA (OFFSCREEN RÁPIDO) E RENDERIZAÇÃO HD
+  // LOOPS DE IA (30 HZ BALANCEADO PARA GPU) E RENDERIZAÇÃO FLUIDA
   // =========================================================================
   async function aiLoop() {
     if (Model.state.phase !== 'calibrating' && Model.state.phase !== 'playing') return;
     if (!isProcessingFrame && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
       isProcessingFrame = true;
+      const t0 = performance.now();
       try {
         drawVideoToAiCanvas();
         await poseInstance.send({ image: aiInputCanvas });
+        Model.recordAiLatency(performance.now() - t0);
       } catch (e) {} finally {
         isProcessingFrame = false;
       }
     }
     if (Model.state.phase === 'calibrating' || Model.state.phase === 'playing') {
-      aiLoopTimer = setTimeout(aiLoop, Model.state.ecoThrottle ? 24 : 6);
+      aiLoopTimer = setTimeout(aiLoop, Model.state.ecoThrottle ? 44 : 26);
     }
   }
 
@@ -675,9 +713,13 @@
       lastPerfUpdate = now;
 
       if (st.phase === 'playing') {
-        if (st.currentFps < 22) {
+        Model.recordFpsSample(st.currentFps);
+        if (st.currentFps < 24) {
           st.lowFpsStreak += 1;
-          if (st.lowFpsStreak >= 3 && !st.ecoThrottle) st.ecoThrottle = true;
+          if (st.lowFpsStreak >= 3 && !st.ecoThrottle) {
+            st.ecoThrottle = true;
+            st.perf.ecoActivated = true;
+          }
         } else {
           st.lowFpsStreak = 0;
         }
@@ -696,10 +738,9 @@
 
       if (
         prev.head !== curr.head ||
-        prev.trunk !== curr.trunk ||
-        prev.upper !== curr.upper ||
-        prev.pelvis !== curr.pelvis ||
-        prev.lower !== curr.lower
+        prev.sternum !== curr.sternum ||
+        prev.navel !== curr.navel ||
+        prev.arms90 !== curr.arms90
       ) {
         View.renderCalibrationBadges(Model);
       }
@@ -710,21 +751,18 @@
         if (st.calibHoldStart === 0) st.calibHoldStart = now;
         const heldMs = now - st.calibHoldStart;
         const pct = Math.min(100, Math.round((heldMs / st.calibHoldRequiredMs) * 100));
-        View.updateCalibrationProgress(pct, `Segmentos alinhados! Travando postura (${pct}%)...`, true);
+        View.updateCalibrationProgress(pct, `Posição 90°/90° alinhada! Travando referência (${pct}%)...`, true);
 
         if (heldMs >= st.calibHoldRequiredMs) {
           const dim = View.getCanvasDimensions();
-          Model.capturePosturalBaseline('Automática (100% Segmentos Validados)', dim.w, dim.h);
+          Model.capturePosturalBaseline('Automática (Cabeça, Esterno, Umbigo e MMSS 90°/90°)', dim.w, dim.h);
           unlockAndStartGameplay();
           renderFrameId = requestAnimationFrame(renderLoop);
           return;
         }
       } else {
         st.calibHoldStart = 0;
-        const msg = personDetected
-          ? 'Alinhe mãos, tronco ou pés nos círculos indicados até ficarem verdes.'
-          : 'Posicione o paciente à frente da câmera seguindo os guias na tela.';
-        View.updateCalibrationProgress(0, msg, false);
+        View.updateCalibrationProgress(0, curr.hint || 'Alinhe cabeça, esterno, umbigo e mãos ao alto (90°/90°).', false);
       }
 
       renderFrameId = requestAnimationFrame(renderLoop);
@@ -742,7 +780,7 @@
 
       if (res.status === 'hit') {
         actionHandledThisFrame = true;
-        View.playTone(st.audioEnabled, res.hitLimb === 'upper' ? [620, 880] : [480, 720], 'sine', 0.05, 0.12);
+        View.playTone(st.audioEnabled, [620, 880], 'sine', 0.05, 0.12);
         View.updateSessionHud(st);
       } else if (res.status === 'wrong_limb') {
         actionHandledThisFrame = true;
@@ -771,6 +809,6 @@
   const statusBadge = document.getElementById('scriptStatusBadge');
   if (statusBadge) {
     statusBadge.textContent = 'Ativo';
-    statusBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/90 text-emerald-300 border border-emerald-400/40';
+    statusBadge.className = 'text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-950/90 text-emerald-300 border border-emerald-400/40';
   }
 })(window.TheraModel, window.TheraView);
