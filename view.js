@@ -4,7 +4,7 @@ window.TheraView = (function () {
   let ctx = null;
   if (canvasEl) {
     try {
-      ctx = canvasEl.getContext('2d', { alpha: false }) || canvasEl.getContext('2d');
+      ctx = canvasEl.getContext('2d', { alpha: false, desynchronized: true }) || canvasEl.getContext('2d');
     } catch (e) {
       ctx = canvasEl.getContext('2d');
     }
@@ -145,22 +145,13 @@ window.TheraView = (function () {
 
   function renderCalibrationBadges(model) {
     const container = document.getElementById('calibBadgesRow');
-    const seg = model.state.segmentMode;
     const st = model.state.calibStatus;
-    const items = [];
-
-    if (seg === 'upper_body') {
-      items.push({ key: 'trunk', label: 'Tronco / Ombros' });
-      items.push({ key: 'upper', label: 'Mão Direita e Esquerda' });
-    } else if (seg === 'lower_body') {
-      items.push({ key: 'pelvis', label: 'Cintura / Quadril' });
-      items.push({ key: 'lower', label: 'Pé Direito e Esquerdo' });
-    } else {
-      items.push({ key: 'head', label: 'Cabeça' });
-      items.push({ key: 'trunk', label: 'Tronco' });
-      items.push({ key: 'upper', label: 'Mãos (Dir/Esq)' });
-      items.push({ key: 'lower', label: 'Pés (Dir/Esq)' });
-    }
+    const items = [
+      { key: 'head', label: 'Cabeça' },
+      { key: 'sternum', label: 'Linha do Esterno' },
+      { key: 'navel', label: 'Umbigo / Barriga' },
+      { key: 'arms90', label: 'Ombro/Cotovelo/Mão (90°)' }
+    ];
 
     container.innerHTML = items.map(it => {
       const ok = st[it.key];
@@ -202,8 +193,6 @@ window.TheraView = (function () {
         limbBadge.textContent = t.label;
         if (t.requiredSide === 'left') {
           limbBadge.className = 'px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-sky-500/25 border border-sky-400 text-sky-200';
-        } else if (t.limbType === 'lower') {
-          limbBadge.className = 'px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-amber-500/25 border border-amber-400 text-amber-200';
         } else {
           limbBadge.className = 'px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-500/25 border border-emerald-400 text-emerald-200';
         }
@@ -227,10 +216,10 @@ window.TheraView = (function () {
     const rect = arena.getBoundingClientRect();
     const w = rect.width || window.innerWidth;
     const h = rect.height || window.innerHeight;
-    // Mantém resolução HD nítida até 1280px sem downgrade prematuro
     const scale = w > 1280 ? (1280 / w) : 1;
     canvasEl.width = Math.max(480, Math.floor(w * scale));
     canvasEl.height = Math.max(270, Math.floor(h * scale));
+    model.state.perf.canvasRenderRes = `${canvasEl.width}×${canvasEl.height}`;
     model.updateDrawRect(canvasEl.width, canvasEl.height, videoEl.videoWidth, videoEl.videoHeight);
     if (model.state.target) {
       model.state.target.r = model.getProportionalTargetRadius(canvasEl.width, canvasEl.height);
@@ -243,81 +232,93 @@ window.TheraView = (function () {
   }
 
   // =========================================================================
-  // DESENHO DOS GUIAS ESPACIAIS DE CALIBRAÇÃO NA CÂMERA ESPELHADA
+  // DESENHO DOS GUIAS 90°/90° ("MÃOS AO ALTO") E LINHA DO ESTERNO/UMBIGO
   // =========================================================================
   function drawGuideZone(x, y, r, title, subtitle, color, isSatisfied) {
     ctx.save();
-    ctx.setLineDash([8, 6]);
+    ctx.setLineDash([7, 5]);
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = isSatisfied ? 'rgba(34, 197, 94, 0.22)' : 'rgba(15, 23, 42, 0.55)';
+    ctx.fillStyle = isSatisfied ? 'rgba(34, 197, 94, 0.24)' : 'rgba(15, 23, 42, 0.58)';
     ctx.fill();
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.8;
     ctx.strokeStyle = isSatisfied ? '#4ade80' : color;
     ctx.stroke();
     ctx.setLineDash([]);
 
     ctx.fillStyle = isSatisfied ? '#bbf7d0' : '#ffffff';
-    ctx.font = '900 12px system-ui, sans-serif';
+    ctx.font = '900 11px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(title, x, y - 3);
 
     ctx.fillStyle = isSatisfied ? '#4ade80' : color;
-    ctx.font = 'bold 10px system-ui, sans-serif';
-    ctx.fillText(isSatisfied ? 'OK ✓' : subtitle, x, y + 12);
+    ctx.font = 'bold 9.5px system-ui, sans-serif';
+    ctx.fillText(isSatisfied ? 'OK ✓' : subtitle, x, y + 11);
     ctx.restore();
   }
 
   function drawCalibrationGuides(model, landmarks, w, h) {
-    const seg = model.state.segmentMode;
-    // Em coordenadas brutas (paciente de frente para a câmera):
-    // normX ≈ 0.22 corresponde ao lado anatômico DIREITO do paciente
-    // normX ≈ 0.78 corresponde ao lado anatômico ESQUERDO do paciente
-    // toScreenX() aplica o espelhamento automaticamente!
-    const rightHandX = model.toScreenX(0.22);
-    const leftHandX = model.toScreenX(0.78);
-    const rightFootX = model.toScreenX(0.32);
-    const leftFootX = model.toScreenX(0.68);
+    const st = model.state.calibStatus;
+
+    // Coordenadas anatômicas espelhadas automaticamente via toScreenX()
     const centerX = model.toScreenX(0.5);
+    const rShoulderX = model.toScreenX(0.36);
+    const lShoulderX = model.toScreenX(0.64);
+    const rElbowX = model.toScreenX(0.22);
+    const lElbowX = model.toScreenX(0.78);
 
-    const rightHandOk = landmarks && (model.isPointVisible(landmarks, 16) || model.isPointVisible(landmarks, 20));
-    const leftHandOk = landmarks && (model.isPointVisible(landmarks, 15) || model.isPointVisible(landmarks, 19));
-    const rightFootOk = landmarks && (model.isPointVisible(landmarks, 28) || model.isPointVisible(landmarks, 26));
-    const leftFootOk = landmarks && (model.isPointVisible(landmarks, 27) || model.isPointVisible(landmarks, 25));
-    const trunkOk = model.state.calibStatus.trunk || model.state.calibStatus.pelvis;
+    const headY = h * 0.25;
+    const sternumY = h * 0.44;
+    const navelY = h * 0.68;
+    const shoulderY = h * 0.43;
+    const hand90Y = h * 0.24;
 
-    if (seg === 'upper_body' || seg === 'full_body') {
-      const handY = seg === 'upper_body' ? h * 0.55 : h * 0.44;
-      drawGuideZone(rightHandX, handY, 44, 'MÃO DIREITA', 'Posicione aqui', '#4ade80', rightHandOk);
-      drawGuideZone(leftHandX, handY, 44, 'MÃO ESQUERDA', 'Posicione aqui', '#38bdf8', leftHandOk);
-      drawGuideZone(centerX, h * 0.36, 38, 'TRONCO', 'Alinhe ombros', '#fde047', trunkOk);
-    }
+    // Eixo vertical guia: Cabeça -> Linha do Esterno -> Umbigo / Barriga
+    ctx.save();
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = (st.head && st.sternum && st.navel) ? 'rgba(74, 222, 128, 0.8)' : 'rgba(253, 224, 71, 0.5)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(centerX, headY);
+    ctx.lineTo(centerX, navelY);
+    ctx.stroke();
 
-    if (seg === 'lower_body' || seg === 'full_body') {
-      const footY = h * 0.80;
-      drawGuideZone(rightFootX, footY, 42, 'PÉ DIREITO', 'Posicione aqui', '#fbbf24', rightFootOk);
-      drawGuideZone(leftFootX, footY, 42, 'PÉ ESQUERDO', 'Posicione aqui', '#c084fc', leftFootOk);
-      if (seg === 'lower_body') {
-        drawGuideZone(centerX, h * 0.38, 38, 'CINTURA', 'Alinhe quadril', '#fde047', trunkOk);
-      }
-    }
+    // Silhueta guia 90°/90° ("Mãos ao Alto") para Braço Direito e Esquerdo
+    ctx.strokeStyle = st.arms90 ? 'rgba(74, 222, 128, 0.8)' : 'rgba(148, 163, 184, 0.55)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    // Braço direito: ombro -> cotovelo (90° abdução) -> mão (90° flexão cotovelo)
+    ctx.moveTo(rShoulderX, shoulderY);
+    ctx.lineTo(rElbowX, shoulderY);
+    ctx.lineTo(rElbowX, hand90Y);
+    // Braço esquerdo: ombro -> cotovelo (90° abdução) -> mão (90° flexão cotovelo)
+    ctx.moveTo(lShoulderX, shoulderY);
+    ctx.lineTo(lElbowX, shoulderY);
+    ctx.lineTo(lElbowX, hand90Y);
+    ctx.stroke();
+    ctx.restore();
+
+    const rHandOk = landmarks && model.isPointVisible(landmarks, 16) && model.isPointVisible(landmarks, 14) && (landmarks[16].y < landmarks[14].y);
+    const lHandOk = landmarks && model.isPointVisible(landmarks, 15) && model.isPointVisible(landmarks, 13) && (landmarks[15].y < landmarks[13].y);
+
+    // Marcadores centrais solicitados: Cabeça, Linha do Esterno e Umbigo/Barriga
+    drawGuideZone(centerX, headY, 32, 'CABEÇA', 'Enquadre', '#fde047', st.head);
+    drawGuideZone(centerX, sternumY, 36, 'ESTERNO', 'Centro peito', '#fb923c', st.sternum);
+    drawGuideZone(centerX, navelY, 36, 'UMBIGO', 'Barriga', '#f472b6', st.navel);
+
+    // Marcadores de 90°/90° ("Mãos ao Alto")
+    drawGuideZone(rElbowX, hand90Y, 38, 'MÃO DIREITA', '90° ao alto', '#4ade80', rHandOk);
+    drawGuideZone(lElbowX, hand90Y, 38, 'MÃO ESQUERDA', '90° ao alto', '#38bdf8', lHandOk);
   }
 
   function drawSkeleton(model, landmarks, isCalibration) {
     if (!ctx) return;
     const st = model.state;
-    let conns = [];
-    if (st.segmentMode === 'upper_body') {
-      conns = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24]];
-    } else if (st.segmentMode === 'lower_body') {
-      conns = [[23, 24], [23, 25], [25, 27], [27, 31], [24, 26], [26, 28], [28, 32]];
-    } else {
-      conns = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]];
-    }
+    const conns = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16]];
 
     ctx.strokeStyle = isCalibration
-      ? (st.calibStatus.allRequiredOk ? 'rgba(74, 222, 128, 0.9)' : 'rgba(251, 191, 36, 0.75)')
-      : (st.projectorMode ? 'rgba(163, 230, 53, 0.85)' : 'rgba(134, 239, 172, 0.55)');
+      ? (st.calibStatus.allRequiredOk ? 'rgba(74, 222, 128, 0.9)' : 'rgba(251, 191, 36, 0.8)')
+      : (st.projectorMode ? 'rgba(163, 230, 53, 0.85)' : 'rgba(134, 239, 172, 0.6)');
     ctx.lineWidth = (isCalibration || st.projectorMode) ? 4 : 2.5;
 
     conns.forEach(([a, b]) => {
@@ -330,17 +331,42 @@ window.TheraView = (function () {
       }
     });
 
-    if (isCalibration) {
-      let pts = [];
-      if (st.segmentMode === 'upper_body') pts = [11, 12, 13, 14, 15, 16, 23, 24];
-      else if (st.segmentMode === 'lower_body') pts = [23, 24, 25, 26, 27, 28];
-      else pts = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+    // Desenha eixo anatômico superior: Cabeça -> Linha do Esterno -> Umbigo / Barriga
+    const upperPts = model.getUpperAnatomicalPoints(landmarks);
+    if (upperPts && upperPts.sternum && upperPts.navel) {
+      ctx.save();
+      ctx.strokeStyle = isCalibration ? '#38bdf8' : 'rgba(56, 189, 248, 0.65)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      if (upperPts.head) {
+        ctx.moveTo(upperPts.head.x, upperPts.head.y);
+        ctx.lineTo(upperPts.sternum.x, upperPts.sternum.y);
+      } else {
+        ctx.moveTo(upperPts.sternum.x, upperPts.sternum.y);
+      }
+      ctx.lineTo(upperPts.navel.x, upperPts.navel.y);
+      ctx.stroke();
 
+      // Ponto da Linha do Esterno (peito) e Ponto do Umbigo/Barriga
+      [upperPts.sternum, upperPts.navel].forEach(pt => {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, isCalibration ? 8 : 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    if (isCalibration) {
+      const pts = [0, 11, 12, 13, 14, 15, 16];
       pts.forEach(idx => {
         const lm = landmarks[idx];
         if (lm && lm.visibility > 0.35) {
           ctx.beginPath();
-          ctx.arc(model.toScreenX(lm.x), model.toScreenY(lm.y), 9, 0, Math.PI * 2);
+          ctx.arc(model.toScreenX(lm.x), model.toScreenY(lm.y), 8.5, 0, Math.PI * 2);
           ctx.fillStyle = model.isPointVisible(landmarks, idx) ? '#22c55e' : '#f43f5e';
           ctx.fill();
           ctx.lineWidth = 2.5;
@@ -373,7 +399,7 @@ window.TheraView = (function () {
       ctx.fillRect(0, 0, w, h);
     }
 
-    ctx.fillStyle = st.projectorMode ? 'rgba(2, 20, 10, 0.48)' : 'rgba(5, 46, 22, 0.18)';
+    ctx.fillStyle = st.projectorMode ? 'rgba(2, 20, 10, 0.48)' : 'rgba(5, 46, 22, 0.16)';
     ctx.fillRect(0, 0, w, h);
 
     const landmarks = st.smoothedLandmarks;
@@ -381,9 +407,9 @@ window.TheraView = (function () {
     if (st.phase === 'calibrating') {
       ctx.save();
       ctx.setLineDash([12, 8]);
-      ctx.strokeStyle = st.calibStatus.allRequiredOk ? '#4ade80' : 'rgba(250, 204, 21, 0.65)';
+      ctx.strokeStyle = st.calibStatus.allRequiredOk ? '#4ade80' : 'rgba(250, 204, 21, 0.6)';
       ctx.lineWidth = 3;
-      ctx.strokeRect(w * 0.10, h * 0.16, w * 0.80, h * 0.78);
+      ctx.strokeRect(w * 0.12, h * 0.15, w * 0.76, h * 0.76);
       ctx.restore();
 
       drawCalibrationGuides(model, personDetected ? landmarks : null, w, h);
@@ -396,10 +422,10 @@ window.TheraView = (function () {
     if (personDetected) {
       const axisX = model.getBodyAxisX(landmarks, w);
 
-      if (st.focusMode === 'midline' || st.focusMode === 'full_midline') {
+      if (st.focusMode === 'midline') {
         ctx.save();
         ctx.setLineDash([10, 8]);
-        ctx.strokeStyle = st.projectorMode ? 'rgba(250, 204, 21, 0.8)' : 'rgba(250, 204, 21, 0.48)';
+        ctx.strokeStyle = st.projectorMode ? 'rgba(250, 204, 21, 0.8)' : 'rgba(250, 204, 21, 0.52)';
         ctx.lineWidth = st.projectorMode ? 3.5 : 2.5;
         ctx.beginPath();
         ctx.moveTo(axisX, 64);
@@ -415,28 +441,14 @@ window.TheraView = (function () {
       const hitPad = st.projectorMode ? 18 : 14;
 
       effectors.forEach(eff => {
-        // Verifica se este effector é o membro travado exigido pelo alvo atual
-        const isLockedActiveLimb = t &&
-          eff.limbGroup === t.limbType &&
-          (!eff.isKnee || t.allowKnee) &&
-          (!t.requiredSide || eff.side === t.requiredSide);
-
-        // Só desenha marcadores do segmento da terapia (ou do membro ativo) para não poluir
-        if (st.segmentMode === 'upper_body' && eff.limbGroup !== 'upper') {
-          if (onEffectorTick) onEffectorTick(eff, axisX, hitPad);
-          return;
-        }
-        if (st.segmentMode === 'lower_body' && eff.limbGroup !== 'lower') {
-          if (onEffectorTick) onEffectorTick(eff, axisX, hitPad);
-          return;
-        }
-
+        const isLockedActiveLimb = t && (!t.requiredSide || eff.side === t.requiredSide);
         const r = isLockedActiveLimb && t.requiredSide ? baseMarkerR + 4 : baseMarkerR;
+
         ctx.beginPath();
         ctx.arc(eff.x, eff.y, r, 0, Math.PI * 2);
 
         if (isLockedActiveLimb) {
-          ctx.fillStyle = eff.side === 'left' ? '#0ea5e9' : (eff.limbGroup === 'upper' ? '#22c55e' : '#f59e0b');
+          ctx.fillStyle = eff.side === 'left' ? '#0ea5e9' : '#22c55e';
           ctx.globalAlpha = 1;
         } else {
           ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
@@ -460,28 +472,13 @@ window.TheraView = (function () {
     }
 
     if (t) {
-      const isUpper = t.limbType === 'upper';
       const isLeftLocked = t.requiredSide === 'left';
       t.pulse = (t.pulse + 0.09) % (Math.PI * 2);
       const outerR = t.r + Math.sin(t.pulse) * 5;
 
-      let haloFill = 'rgba(34, 197, 94, 0.28)';
-      let coreFill = '#16a34a';
-      let strokeCol = '#dcfce7';
-
-      if (isLeftLocked && isUpper) {
-        haloFill = 'rgba(14, 165, 233, 0.32)';
-        coreFill = '#0284c7';
-        strokeCol = '#e0f2fe';
-      } else if (isLeftLocked && !isUpper) {
-        haloFill = 'rgba(168, 85, 247, 0.34)';
-        coreFill = '#7c3aed';
-        strokeCol = '#f3e8ff';
-      } else if (!isUpper) {
-        haloFill = 'rgba(245, 158, 11, 0.32)';
-        coreFill = '#d97706';
-        strokeCol = '#fef08a';
-      }
+      const haloFill = isLeftLocked ? 'rgba(14, 165, 233, 0.32)' : 'rgba(34, 197, 94, 0.28)';
+      const coreFill = isLeftLocked ? '#0284c7' : '#16a34a';
+      const strokeCol = isLeftLocked ? '#e0f2fe' : '#dcfce7';
 
       ctx.beginPath();
       ctx.arc(t.x, t.y, outerR + (st.projectorMode ? 10 : 7), 0, Math.PI * 2);
@@ -504,7 +501,6 @@ window.TheraView = (function () {
       ctx.textBaseline = 'alphabetic';
     }
 
-    // AVISO VISUAL DE EXTREMIDADE ERRADA (ANTI-COMPENSAÇÃO)
     const now = performance.now();
     if (st.wrongLimbBanner && now < st.wrongLimbBanner.until) {
       const boxW = Math.min(w - 32, 360);
@@ -578,10 +574,61 @@ window.TheraView = (function () {
     const total = reportData.hitsLeft + reportData.hitsRight;
     const leftPct = total > 0 ? Math.round((reportData.hitsLeft / total) * 100) : 50;
     const rightPct = total > 0 ? (100 - leftPct) : 50;
-    document.getElementById('symmetryLabelLeft').textContent = `Lado Esquerdo: ${reportData.hitsLeft} (${leftPct}%)`;
-    document.getElementById('symmetryLabelRight').textContent = `Lado Direito: ${reportData.hitsRight} (${rightPct}%)`;
+    document.getElementById('symmetryLabelLeft').textContent = `Mão Esquerda: ${reportData.hitsLeft} (${leftPct}%)`;
+    document.getElementById('symmetryLabelRight').textContent = `Mão Direita: ${reportData.hitsRight} (${rightPct}%)`;
     document.getElementById('symmetryBarLeft').style.width = `${leftPct}%`;
     document.getElementById('symmetryBarRight').style.width = `${rightPct}%`;
+  }
+
+  function renderPerfModal(summary) {
+    const container = document.getElementById('perfDetailsContainer');
+    if (!container) return;
+
+    const statusBadge = summary.ecoActivated
+      ? '<span class="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400 text-amber-300 font-black text-[10px]">DOWNGRADE / ECO ATIVADO</span>'
+      : '<span class="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400 text-emerald-300 font-black text-[10px]">SEM DOWNGRADE</span>';
+
+    container.innerHTML = `
+      <div class="grid grid-cols-3 gap-2">
+        <div class="p-3 rounded-2xl bg-slate-950 border border-slate-800 text-center">
+          <div class="text-[10px] font-bold uppercase text-slate-400">FPS Médio</div>
+          <div class="text-xl font-black text-emerald-400 mt-0.5">${summary.avgFps}</div>
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-950 border border-slate-800 text-center">
+          <div class="text-[10px] font-bold uppercase text-slate-400">FPS Mín / Máx</div>
+          <div class="text-base font-black text-white mt-1">${summary.minFps} / ${summary.maxFps}</div>
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-950 border border-slate-800 text-center">
+          <div class="text-[10px] font-bold uppercase text-slate-400">Latência IA</div>
+          <div class="text-base font-black text-sky-400 mt-1">${summary.avgAiMs ? summary.avgAiMs + ' ms' : '--'}</div>
+        </div>
+      </div>
+
+      <div class="p-3 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-slate-400">Estabilidade / Downgrade:</span>
+          ${statusBadge}
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-slate-400">Quedas de Frame (&lt; 30 FPS / &lt; 24 FPS):</span>
+          <span class="font-bold text-white">${summary.drops30}s / ${summary.drops24}s</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-slate-400">Qualidade Configurada:</span>
+          <span class="font-bold text-emerald-300">${summary.configuredQuality}</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-slate-400">Resolução Real da Câmera:</span>
+          <span class="font-bold text-white">${summary.actualCameraRes} (${summary.cameraFacingLabel})</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-slate-400">Canvas Visual / Entrada IA:</span>
+          <span class="font-bold text-slate-300">${summary.canvasRenderRes} / ${summary.aiInputRes}</span>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('perfModal').classList.remove('hidden');
   }
 
   function renderHistoryModal(list, onCopyItem) {
@@ -657,6 +704,7 @@ window.TheraView = (function () {
     getCanvasDimensions,
     renderArenaFrame,
     renderReportScreen,
+    renderPerfModal,
     renderHistoryModal,
     initAudio,
     playTone
