@@ -7,6 +7,12 @@
   const videoEl = document.getElementById('cameraVideo');
   const inputPatientEl = document.getElementById('inputPatient');
 
+  // Canvas offscreen leve para alimentar o MediaPipe Pose sem rebaixar a resolução HD exibida
+  const aiInputCanvas = document.createElement('canvas');
+  aiInputCanvas.width = 384;
+  aiInputCanvas.height = 216;
+  const aiInputCtx = aiInputCanvas.getContext('2d', { alpha: false });
+
   let poseInstance = null;
   let poseInitialized = false;
   let mediaStream = null;
@@ -185,7 +191,7 @@
   }
 
   // =========================================================================
-  // NAVEGAÇÃO ENTRE AS TELAS DO APLICATIVO
+  // FLUXO EM 3 PASSOS E MODAL DE AJUSTES TÉCNICOS
   // =========================================================================
   function goToPostureScreen() {
     if (inputPatientEl) {
@@ -257,6 +263,24 @@
     });
   });
 
+  // Modal de Ajustes Técnicos
+  function openSettingsModal() {
+    View.updateHardwareLabels(Model.state);
+    document.getElementById('settingsModal').classList.remove('hidden');
+  }
+
+  function closeSettingsModal() {
+    Model.state.mirror = document.getElementById('chkMirror').checked;
+    Model.state.audioEnabled = document.getElementById('chkAudio').checked;
+    Model.state.projectorMode = document.getElementById('chkProjector').checked;
+    document.getElementById('settingsModal').classList.add('hidden');
+  }
+
+  document.getElementById('btnOpenSettingsHome').addEventListener('click', openSettingsModal);
+  document.getElementById('btnOpenSettingsPosture').addEventListener('click', openSettingsModal);
+  document.getElementById('btnOpenSettingsSetup').addEventListener('click', openSettingsModal);
+  document.getElementById('btnCloseSettings').addEventListener('click', closeSettingsModal);
+
   document.getElementById('btnToggleCamera').addEventListener('click', () => {
     Model.state.cameraFacing = Model.state.cameraFacing === 'user' ? 'environment' : 'user';
     const isFront = Model.state.cameraFacing === 'user';
@@ -266,7 +290,7 @@
   });
 
   document.getElementById('btnToggleQuality').addEventListener('click', () => {
-    Model.state.qualityMode = Model.state.qualityMode === 'ultra' ? 'balanced' : 'ultra';
+    Model.state.qualityMode = Model.state.qualityMode === 'hd' ? 'balanced' : 'hd';
     View.updateHardwareLabels(Model.state);
   });
 
@@ -304,6 +328,11 @@
     updateFullscreenDockUi();
   });
 
+  document.getElementById('btnChangeSetup').addEventListener('click', () => {
+    View.showScreen('screen-posture');
+    updateFullscreenDockUi();
+  });
+
   document.getElementById('btnCopyReport').addEventListener('click', () => {
     const ta = document.getElementById('reportTextArea');
     if (ta) {
@@ -332,7 +361,7 @@
   });
 
   // =========================================================================
-  // HARDWARE, CÂMERA E MEDIAPIPE POSE
+  // HARDWARE, CÂMERA HD E MEDIAPIPE POSE DESACOPLADO
   // =========================================================================
   function stopCameraStreamSafe() {
     const release = () => {
@@ -391,6 +420,15 @@
     });
   }
 
+  function drawVideoToAiCanvas() {
+    const vw = videoEl.videoWidth || 640;
+    const vh = videoEl.videoHeight || 360;
+    const aspect = vw / vh;
+    aiInputCanvas.width = 384;
+    aiInputCanvas.height = Math.max(216, Math.round(384 / aspect));
+    aiInputCtx.drawImage(videoEl, 0, 0, aiInputCanvas.width, aiInputCanvas.height);
+  }
+
   async function ensureMediaPipeReady() {
     if (typeof Pose === 'undefined') {
       throw new Error('Biblioteca MediaPipe não carregou. Verifique a internet e recarregue.');
@@ -415,7 +453,8 @@
       if (typeof poseInstance.initialize === 'function') await poseInstance.initialize();
       poseInitialized = true;
     }
-    await poseInstance.send({ image: videoEl });
+    drawVideoToAiCanvas();
+    await poseInstance.send({ image: aiInputCanvas });
   }
 
   async function startSessionFlow() {
@@ -431,8 +470,9 @@
     isFinishing = false;
     isStartingArena = true;
 
-    const camW = Model.state.qualityMode === 'ultra' ? 320 : 480;
-    const camH = Model.state.qualityMode === 'ultra' ? 240 : 360;
+    const isHd = Model.state.qualityMode === 'hd';
+    const camW = isHd ? 1280 : 640;
+    const camH = isHd ? 720 : 480;
 
     View.initAudio();
     await requestAppFullscreen();
@@ -440,19 +480,27 @@
     updateFullscreenDockUi();
     View.showScreen('screen-arena');
     View.setLoadingVisible(true);
-    View.updateLoadingUi('Iniciando TheraPlay...', `Passo 1/3: Abrindo câmera (${camW}×${camH})...`, 25);
+    View.updateLoadingUi('Iniciando TheraPlay...', `Passo 1/3: Abrindo câmera HD (${camW}×${camH})...`, 25);
 
     try {
       stopCameraStreamSafe();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: Model.state.cameraFacing },
-          width: { ideal: camW, max: 640 },
-          height: { ideal: camH, max: 480 },
-          frameRate: { ideal: 30, max: 60 }
-        },
-        audio: false
-      });
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: Model.state.cameraFacing },
+            width: { ideal: camW },
+            height: { ideal: camH },
+            frameRate: { ideal: 30, max: 60 }
+          },
+          audio: false
+        });
+      } catch (e) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: Model.state.cameraFacing } },
+          audio: false
+        });
+      }
 
       if (cancelRequested) {
         stream.getTracks().forEach(t => t.stop());
@@ -465,10 +513,10 @@
       videoEl.srcObject = stream;
       await videoEl.play();
 
-      View.updateLoadingUi('Estabilizando Vídeo...', 'Passo 2/3: Sincronizando arena em tela cheia...', 55);
+      View.updateLoadingUi('Estabilizando Vídeo...', 'Passo 2/3: Sincronizando imagem em alta definição...', 55);
       await waitForValidVideoFrame(10000);
 
-      View.updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Preparando trava de referência postural...', 82);
+      View.updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Preparando trava de extremidades...', 82);
       await ensureMediaPipeReady();
       if (cancelRequested) {
         isStartingArena = false;
@@ -476,7 +524,7 @@
         return;
       }
 
-      View.updateLoadingUi('Sensor Pronto!', 'Iniciando rastreamento postural...', 100);
+      View.updateLoadingUi('Sensor Pronto!', 'Iniciando guia de posicionamento...', 100);
       setTimeout(() => {
         isStartingArena = false;
         View.setLoadingVisible(false);
@@ -493,7 +541,7 @@
   }
 
   // =========================================================================
-  // FASE 1: CALIBRAÇÃO POSTURAL
+  // FASE 1: CALIBRAÇÃO POSTURAL GUIADA
   // =========================================================================
   function beginCalibrationPhase() {
     const st = Model.state;
@@ -507,7 +555,7 @@
     updateFullscreenDockUi();
     View.setArenaHudMode('calibrating');
     View.renderCalibrationBadges(Model);
-    View.updateCalibrationProgress(0, 'Posicione o paciente à frente da câmera...', false);
+    View.updateCalibrationProgress(0, 'Posicione os segmentos nos círculos indicados na tela...', false);
 
     requestAnimationFrame(() => {
       View.resizeCanvas(Model, videoEl);
@@ -519,7 +567,7 @@
   }
 
   // =========================================================================
-  // FASE 2: JOGO UNIFICADO EM TELA CHEIA
+  // FASE 2: JOGO COM TRAVA DE EXTREMIDADE
   // =========================================================================
   function unlockAndStartGameplay() {
     const st = Model.state;
@@ -567,7 +615,6 @@
       try {
         reportData = Model.buildAndSaveReport();
       } catch (err) {
-        console.error('Erro ao gerar dados do relatório:', err);
         reportData = {
           score: Model.state.score || 0,
           avgAll: 0,
@@ -584,7 +631,6 @@
       try {
         View.renderReportScreen(reportData);
       } catch (err) {
-        console.error('Erro ao preencher elementos do relatório:', err);
         const ta = document.getElementById('reportTextArea');
         if (ta && reportData && reportData.reportText) {
           ta.value = reportData.reportText;
@@ -598,20 +644,21 @@
   }
 
   // =========================================================================
-  // LOOPS DE IA E RENDERIZAÇÃO 60 FPS
+  // LOOPS DE IA (OFFSCREEN RÁPIDO) E RENDERIZAÇÃO HD
   // =========================================================================
   async function aiLoop() {
     if (Model.state.phase !== 'calibrating' && Model.state.phase !== 'playing') return;
     if (!isProcessingFrame && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
       isProcessingFrame = true;
       try {
-        await poseInstance.send({ image: videoEl });
+        drawVideoToAiCanvas();
+        await poseInstance.send({ image: aiInputCanvas });
       } catch (e) {} finally {
         isProcessingFrame = false;
       }
     }
     if (Model.state.phase === 'calibrating' || Model.state.phase === 'playing') {
-      aiLoopTimer = setTimeout(aiLoop, Model.state.ecoThrottle ? 32 : 8);
+      aiLoopTimer = setTimeout(aiLoop, Model.state.ecoThrottle ? 24 : 6);
     }
   }
 
@@ -628,9 +675,9 @@
       lastPerfUpdate = now;
 
       if (st.phase === 'playing') {
-        if (st.currentFps < 28) {
+        if (st.currentFps < 22) {
           st.lowFpsStreak += 1;
-          if (st.lowFpsStreak >= 2 && !st.ecoThrottle) st.ecoThrottle = true;
+          if (st.lowFpsStreak >= 3 && !st.ecoThrottle) st.ecoThrottle = true;
         } else {
           st.lowFpsStreak = 0;
         }
@@ -663,7 +710,7 @@
         if (st.calibHoldStart === 0) st.calibHoldStart = now;
         const heldMs = now - st.calibHoldStart;
         const pct = Math.min(100, Math.round((heldMs / st.calibHoldRequiredMs) * 100));
-        View.updateCalibrationProgress(pct, `Referência postural alinhada! Mantendo trava (${pct}%)...`, true);
+        View.updateCalibrationProgress(pct, `Segmentos alinhados! Travando postura (${pct}%)...`, true);
 
         if (heldMs >= st.calibHoldRequiredMs) {
           const dim = View.getCanvasDimensions();
@@ -675,8 +722,8 @@
       } else {
         st.calibHoldStart = 0;
         const msg = personDetected
-          ? 'Ajuste a distância até todos os segmentos acima ficarem verdes.'
-          : 'Nenhum paciente detectado. Posicione-se à frente da câmera.';
+          ? 'Alinhe mãos, tronco ou pés nos círculos indicados até ficarem verdes.'
+          : 'Posicione o paciente à frente da câmera seguindo os guias na tela.';
         View.updateCalibrationProgress(0, msg, false);
       }
 
@@ -684,21 +731,22 @@
       return;
     }
 
-    let hitTriggered = false;
+    let actionHandledThisFrame = false;
     const dim = View.getCanvasDimensions();
 
     View.renderArenaFrame(Model, videoEl, personDetected, (eff, axisX, hitPad) => {
-      if (hitTriggered || !st.target) return;
-      if (eff.limbGroup !== st.target.limbType) return;
-      if (eff.isKnee && !st.target.allowKnee) return;
+      if (actionHandledThisFrame || !st.target) return;
 
-      if (Math.hypot(eff.x - st.target.x, eff.y - st.target.y) <= st.target.r + hitPad) {
-        hitTriggered = true;
-        const res = Model.registerHit(eff, axisX, dim.w, dim.h);
-        if (res) {
-          View.playTone(st.audioEnabled, res.hitLimb === 'upper' ? [620, 880] : [480, 720], 'sine', 0.05, 0.12);
-          View.updateSessionHud(st);
-        }
+      const res = Model.evaluateEffectorContact(eff, axisX, hitPad, dim.w, dim.h);
+      if (!res) return;
+
+      if (res.status === 'hit') {
+        actionHandledThisFrame = true;
+        View.playTone(st.audioEnabled, res.hitLimb === 'upper' ? [620, 880] : [480, 720], 'sine', 0.05, 0.12);
+        View.updateSessionHud(st);
+      } else if (res.status === 'wrong_limb') {
+        actionHandledThisFrame = true;
+        View.playTone(st.audioEnabled, [240, 190], 'sawtooth', 0.08, 0.14);
       }
     });
 
@@ -712,7 +760,7 @@
   });
 
   // =========================================================================
-  // INICIALIZAÇÃO DA APLICAÇÃO
+  // INICIALIZAÇÃO
   // =========================================================================
   View.updateDurationPills(Model.state.durationSec);
   View.updateTargetSizePills(Model.state.targetScale);
