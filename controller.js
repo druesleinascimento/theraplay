@@ -7,10 +7,10 @@
   const videoEl = document.getElementById('cameraVideo');
   const inputPatientEl = document.getElementById('inputPatient');
 
-  // Canvas offscreen otimizado (256x144) para evitar gargalo de GPU e eliminar lag da câmera HD
+  // Canvas offscreen em 384x216 para manter nitidez nos cotovelos/punhos sem pesar no vídeo HD
   const aiInputCanvas = document.createElement('canvas');
-  aiInputCanvas.width = 256;
-  aiInputCanvas.height = 144;
+  aiInputCanvas.width = 384;
+  aiInputCanvas.height = 216;
   const aiInputCtx = aiInputCanvas.getContext('2d', { alpha: false });
 
   let poseInstance = null;
@@ -344,7 +344,6 @@
     }
   });
 
-  // Botões do modal temporário de Desempenho Técnico
   document.getElementById('btnOpenPerfReport').addEventListener('click', () => {
     const summary = Model.getPerfSummary();
     View.renderPerfModal(summary);
@@ -380,7 +379,7 @@
   });
 
   // =========================================================================
-  // HARDWARE, CÂMERA HD E MEDIAPIPE POSE OTIMIZADO
+  // HARDWARE, CÂMERA HD E MEDIAPIPE POSE FULL (PRECISÃO ARTICULAR)
   // =========================================================================
   function stopCameraStreamSafe() {
     const release = () => {
@@ -443,8 +442,8 @@
     const vw = videoEl.videoWidth || 640;
     const vh = videoEl.videoHeight || 360;
     const aspect = vw / vh;
-    aiInputCanvas.width = 256;
-    aiInputCanvas.height = Math.max(144, Math.round(256 / aspect));
+    aiInputCanvas.width = 384;
+    aiInputCanvas.height = Math.max(216, Math.round(384 / aspect));
     Model.state.perf.aiInputRes = `${aiInputCanvas.width}×${aiInputCanvas.height}`;
     aiInputCtx.drawImage(videoEl, 0, 0, aiInputCanvas.width, aiInputCanvas.height);
   }
@@ -458,11 +457,11 @@
         locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${file}`
       });
       poseInstance.setOptions({
-        modelComplexity: 0,
+        modelComplexity: 1,
         smoothLandmarks: true,
         enableSegmentation: false,
-        minDetectionConfidence: 0.5,
-        minTrackingConfidence: 0.5
+        minDetectionConfidence: 0.55,
+        minTrackingConfidence: 0.55
       });
       poseInstance.onResults((results) => {
         if (Model.state.phase !== 'calibrating' && Model.state.phase !== 'playing') return;
@@ -577,11 +576,11 @@
       head: false,
       sternum: false,
       navel: false,
+      rElbow: false,
+      lElbow: false,
+      rHand: false,
+      lHand: false,
       arms90: false,
-      trunk: false,
-      upper: false,
-      pelvis: false,
-      lower: false,
       allRequiredOk: false,
       hint: ''
     };
@@ -591,7 +590,7 @@
     updateFullscreenDockUi();
     View.setArenaHudMode('calibrating');
     View.renderCalibrationBadges(Model);
-    View.updateCalibrationProgress(0, 'Posicione cabeça, esterno, umbigo e mãos ao alto (90°/90°)...', false);
+    View.updateCalibrationProgress(0, 'Posicione cabeça, esterno, umbigo, cotovelos e mãos ao alto (90°)...', false);
 
     requestAnimationFrame(() => {
       View.resizeCanvas(Model, videoEl);
@@ -680,7 +679,7 @@
   }
 
   // =========================================================================
-  // LOOPS DE IA (30 HZ BALANCEADO PARA GPU) E RENDERIZAÇÃO FLUIDA
+  // LOOPS DE IA E RENDERIZAÇÃO SINCRONIZADA
   // =========================================================================
   async function aiLoop() {
     if (Model.state.phase !== 'calibrating' && Model.state.phase !== 'playing') return;
@@ -696,7 +695,7 @@
       }
     }
     if (Model.state.phase === 'calibrating' || Model.state.phase === 'playing') {
-      aiLoopTimer = setTimeout(aiLoop, Model.state.ecoThrottle ? 44 : 26);
+      aiLoopTimer = setTimeout(aiLoop, Model.state.ecoThrottle ? 40 : 22);
     }
   }
 
@@ -740,7 +739,10 @@
         prev.head !== curr.head ||
         prev.sternum !== curr.sternum ||
         prev.navel !== curr.navel ||
-        prev.arms90 !== curr.arms90
+        prev.rElbow !== curr.rElbow ||
+        prev.lElbow !== curr.lElbow ||
+        prev.rHand !== curr.rHand ||
+        prev.lHand !== curr.lHand
       ) {
         View.renderCalibrationBadges(Model);
       }
@@ -762,7 +764,7 @@
         }
       } else {
         st.calibHoldStart = 0;
-        View.updateCalibrationProgress(0, curr.hint || 'Alinhe cabeça, esterno, umbigo e mãos ao alto (90°/90°).', false);
+        View.updateCalibrationProgress(0, curr.hint || 'Alinhe cabeça, esterno, umbigo, cotovelos e mãos ao alto (90°).', false);
       }
 
       renderFrameId = requestAnimationFrame(renderLoop);
