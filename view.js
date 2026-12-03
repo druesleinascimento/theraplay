@@ -4,7 +4,8 @@ window.TheraView = (function () {
   let ctx = null;
   if (canvasEl) {
     try {
-      ctx = canvasEl.getContext('2d', { alpha: false, desynchronized: true }) || canvasEl.getContext('2d');
+      // alpha: false sem desynchronized evita flashes/tearing de buffer frontal no Android
+      ctx = canvasEl.getContext('2d', { alpha: false }) || canvasEl.getContext('2d');
     } catch (e) {
       ctx = canvasEl.getContext('2d');
     }
@@ -147,18 +148,18 @@ window.TheraView = (function () {
     const container = document.getElementById('calibBadgesRow');
     const st = model.state.calibStatus;
     const items = [
-      { key: 'head', label: 'Cabeça' },
-      { key: 'sternum', label: 'Linha do Esterno' },
-      { key: 'navel', label: 'Umbigo / Barriga' },
-      { key: 'arms90', label: 'Ombro/Cotovelo/Mão (90°)' }
+      { ok: st.head, label: 'Cabeça' },
+      { ok: st.sternum, label: 'Esterno' },
+      { ok: st.navel, label: 'Umbigo' },
+      { ok: st.rElbow && st.lElbow, label: 'Cotovelos (90°)' },
+      { ok: st.rHand && st.lHand, label: 'Mãos (90°)' }
     ];
 
     container.innerHTML = items.map(it => {
-      const ok = st[it.key];
-      const cls = ok
+      const cls = it.ok
         ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
         : 'bg-rose-500/20 border-rose-500/60 text-rose-200';
-      return `<span class="px-2.5 py-0.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 ${cls}"><span>${ok ? '✓' : '✕'}</span><span>${it.label}</span></span>`;
+      return `<span class="px-2 py-0.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 ${cls}"><span>${it.ok ? '✓' : '✕'}</span><span>${it.label}</span></span>`;
     }).join('');
   }
 
@@ -232,83 +233,81 @@ window.TheraView = (function () {
   }
 
   // =========================================================================
-  // DESENHO DOS GUIAS 90°/90° ("MÃOS AO ALTO") E LINHA DO ESTERNO/UMBIGO
+  // DESENHO DOS GUIAS 90°/90° (CABEÇA, ESTERNO, UMBIGO, COTOVELOS E MÃOS)
   // =========================================================================
   function drawGuideZone(x, y, r, title, subtitle, color, isSatisfied) {
     ctx.save();
     ctx.setLineDash([7, 5]);
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = isSatisfied ? 'rgba(34, 197, 94, 0.24)' : 'rgba(15, 23, 42, 0.58)';
+    ctx.fillStyle = isSatisfied ? 'rgba(34, 197, 94, 0.25)' : 'rgba(15, 23, 42, 0.62)';
     ctx.fill();
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = 2.6;
     ctx.strokeStyle = isSatisfied ? '#4ade80' : color;
     ctx.stroke();
     ctx.setLineDash([]);
 
     ctx.fillStyle = isSatisfied ? '#bbf7d0' : '#ffffff';
-    ctx.font = '900 11px system-ui, sans-serif';
+    ctx.font = '900 10.5px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(title, x, y - 3);
+    ctx.fillText(title, x, y - 2);
 
     ctx.fillStyle = isSatisfied ? '#4ade80' : color;
-    ctx.font = 'bold 9.5px system-ui, sans-serif';
-    ctx.fillText(isSatisfied ? 'OK ✓' : subtitle, x, y + 11);
+    ctx.font = 'bold 9px system-ui, sans-serif';
+    ctx.fillText(isSatisfied ? 'OK ✓' : subtitle, x, y + 10);
     ctx.restore();
   }
 
-  function drawCalibrationGuides(model, landmarks, w, h) {
+  function drawCalibrationGuides(model, w, h) {
     const st = model.state.calibStatus;
 
-    // Coordenadas anatômicas espelhadas automaticamente via toScreenX()
     const centerX = model.toScreenX(0.5);
-    const rShoulderX = model.toScreenX(0.36);
-    const lShoulderX = model.toScreenX(0.64);
-    const rElbowX = model.toScreenX(0.22);
-    const lElbowX = model.toScreenX(0.78);
+    const rShoulderX = model.toScreenX(0.37);
+    const lShoulderX = model.toScreenX(0.63);
+    const rElbowX = model.toScreenX(0.21);
+    const lElbowX = model.toScreenX(0.79);
 
     const headY = h * 0.25;
-    const sternumY = h * 0.44;
-    const navelY = h * 0.68;
-    const shoulderY = h * 0.43;
-    const hand90Y = h * 0.24;
+    const sternumY = h * 0.45;
+    const navelY = h * 0.69;
+    const elbow90Y = h * 0.45;
+    const hand90Y = h * 0.25;
 
-    // Eixo vertical guia: Cabeça -> Linha do Esterno -> Umbigo / Barriga
+    // Eixo vertical central: Cabeça -> Esterno -> Umbigo
     ctx.save();
     ctx.setLineDash([6, 6]);
-    ctx.strokeStyle = (st.head && st.sternum && st.navel) ? 'rgba(74, 222, 128, 0.8)' : 'rgba(253, 224, 71, 0.5)';
+    ctx.strokeStyle = (st.head && st.sternum && st.navel) ? 'rgba(74, 222, 128, 0.85)' : 'rgba(253, 224, 71, 0.55)';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.moveTo(centerX, headY);
     ctx.lineTo(centerX, navelY);
     ctx.stroke();
 
-    // Silhueta guia 90°/90° ("Mãos ao Alto") para Braço Direito e Esquerdo
-    ctx.strokeStyle = st.arms90 ? 'rgba(74, 222, 128, 0.8)' : 'rgba(148, 163, 184, 0.55)';
+    // Silhueta guia 90°/90°: Ombro -> Cotovelo (90°) -> Mão (90°)
+    ctx.strokeStyle = st.arms90 ? 'rgba(74, 222, 128, 0.85)' : 'rgba(148, 163, 184, 0.65)';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    // Braço direito: ombro -> cotovelo (90° abdução) -> mão (90° flexão cotovelo)
-    ctx.moveTo(rShoulderX, shoulderY);
-    ctx.lineTo(rElbowX, shoulderY);
+    ctx.moveTo(rShoulderX, elbow90Y);
+    ctx.lineTo(rElbowX, elbow90Y);
     ctx.lineTo(rElbowX, hand90Y);
-    // Braço esquerdo: ombro -> cotovelo (90° abdução) -> mão (90° flexão cotovelo)
-    ctx.moveTo(lShoulderX, shoulderY);
-    ctx.lineTo(lElbowX, shoulderY);
+    ctx.moveTo(lShoulderX, elbow90Y);
+    ctx.lineTo(lElbowX, elbow90Y);
     ctx.lineTo(lElbowX, hand90Y);
     ctx.stroke();
     ctx.restore();
 
-    const rHandOk = landmarks && model.isPointVisible(landmarks, 16) && model.isPointVisible(landmarks, 14) && (landmarks[16].y < landmarks[14].y);
-    const lHandOk = landmarks && model.isPointVisible(landmarks, 15) && model.isPointVisible(landmarks, 13) && (landmarks[15].y < landmarks[13].y);
+    // Marcadores centrais
+    drawGuideZone(centerX, headY, 30, 'CABEÇA', 'Enquadre', '#fde047', st.head);
+    drawGuideZone(centerX, sternumY, 34, 'ESTERNO', 'Meio peito', '#fb923c', st.sternum);
+    drawGuideZone(centerX, navelY, 34, 'UMBIGO', 'Barriga', '#f472b6', st.navel);
 
-    // Marcadores centrais solicitados: Cabeça, Linha do Esterno e Umbigo/Barriga
-    drawGuideZone(centerX, headY, 32, 'CABEÇA', 'Enquadre', '#fde047', st.head);
-    drawGuideZone(centerX, sternumY, 36, 'ESTERNO', 'Centro peito', '#fb923c', st.sternum);
-    drawGuideZone(centerX, navelY, 36, 'UMBIGO', 'Barriga', '#f472b6', st.navel);
+    // Marcadores explícitos de Cotovelos (90° na altura dos ombros)
+    drawGuideZone(rElbowX, elbow90Y, 34, 'COTOVELO D', '90° ombro', '#a3e635', st.rElbow);
+    drawGuideZone(lElbowX, elbow90Y, 34, 'COTOVELO E', '90° ombro', '#22d3ee', st.lElbow);
 
-    // Marcadores de 90°/90° ("Mãos ao Alto")
-    drawGuideZone(rElbowX, hand90Y, 38, 'MÃO DIREITA', '90° ao alto', '#4ade80', rHandOk);
-    drawGuideZone(lElbowX, hand90Y, 38, 'MÃO ESQUERDA', '90° ao alto', '#38bdf8', lHandOk);
+    // Marcadores explícitos de Mãos (90° ao alto)
+    drawGuideZone(rElbowX, hand90Y, 35, 'MÃO DIR.', 'Ao alto', '#4ade80', st.rHand);
+    drawGuideZone(lElbowX, hand90Y, 35, 'MÃO ESQ.', 'Ao alto', '#38bdf8', st.lHand);
   }
 
   function drawSkeleton(model, landmarks, isCalibration) {
@@ -317,13 +316,13 @@ window.TheraView = (function () {
     const conns = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16]];
 
     ctx.strokeStyle = isCalibration
-      ? (st.calibStatus.allRequiredOk ? 'rgba(74, 222, 128, 0.9)' : 'rgba(251, 191, 36, 0.8)')
-      : (st.projectorMode ? 'rgba(163, 230, 53, 0.85)' : 'rgba(134, 239, 172, 0.6)');
-    ctx.lineWidth = (isCalibration || st.projectorMode) ? 4 : 2.5;
+      ? (st.calibStatus.allRequiredOk ? 'rgba(74, 222, 128, 0.92)' : 'rgba(251, 191, 36, 0.85)')
+      : (st.projectorMode ? 'rgba(163, 230, 53, 0.85)' : 'rgba(134, 239, 172, 0.65)');
+    ctx.lineWidth = (isCalibration || st.projectorMode) ? 4 : 2.8;
 
     conns.forEach(([a, b]) => {
       const lmA = landmarks[a], lmB = landmarks[b];
-      if (lmA && lmB && lmA.visibility > 0.42 && lmB.visibility > 0.42) {
+      if (lmA && lmB && lmA.visibility > 0.45 && lmB.visibility > 0.45) {
         ctx.beginPath();
         ctx.moveTo(model.toScreenX(lmA.x), model.toScreenY(lmA.y));
         ctx.lineTo(model.toScreenX(lmB.x), model.toScreenY(lmB.y));
@@ -331,7 +330,7 @@ window.TheraView = (function () {
       }
     });
 
-    // Desenha eixo anatômico superior: Cabeça -> Linha do Esterno -> Umbigo / Barriga
+    // Eixo anatômico superior: Cabeça -> Linha do Esterno -> Umbigo / Barriga
     const upperPts = model.getUpperAnatomicalPoints(landmarks);
     if (upperPts && upperPts.sternum && upperPts.navel) {
       ctx.save();
@@ -347,8 +346,8 @@ window.TheraView = (function () {
       ctx.lineTo(upperPts.navel.x, upperPts.navel.y);
       ctx.stroke();
 
-      // Ponto da Linha do Esterno (peito) e Ponto do Umbigo/Barriga
-      [upperPts.sternum, upperPts.navel].forEach(pt => {
+      [upperPts.head, upperPts.sternum, upperPts.navel].forEach(pt => {
+        if (!pt) return;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, isCalibration ? 8 : 5.5, 0, Math.PI * 2);
         ctx.fillStyle = '#0ea5e9';
@@ -360,13 +359,28 @@ window.TheraView = (function () {
       ctx.restore();
     }
 
+    // Marcadores articulares dos Ombros (11,12) e Cotovelos (13,14) sempre visíveis
+    [11, 12, 13, 14].forEach(idx => {
+      const lm = landmarks[idx];
+      if (lm && lm.visibility > 0.42) {
+        const isElbow = (idx === 13 || idx === 14);
+        ctx.beginPath();
+        ctx.arc(model.toScreenX(lm.x), model.toScreenY(lm.y), isCalibration ? 8.5 : (isElbow ? 6.5 : 5), 0, Math.PI * 2);
+        ctx.fillStyle = isElbow ? '#facc15' : '#34d399';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+    });
+
+    // Na calibração, destaca também punhos/mãos (15, 16)
     if (isCalibration) {
-      const pts = [0, 11, 12, 13, 14, 15, 16];
-      pts.forEach(idx => {
+      [15, 16].forEach(idx => {
         const lm = landmarks[idx];
-        if (lm && lm.visibility > 0.35) {
+        if (lm && lm.visibility > 0.42) {
           ctx.beginPath();
-          ctx.arc(model.toScreenX(lm.x), model.toScreenY(lm.y), 8.5, 0, Math.PI * 2);
+          ctx.arc(model.toScreenX(lm.x), model.toScreenY(lm.y), 9, 0, Math.PI * 2);
           ctx.fillStyle = model.isPointVisible(landmarks, idx) ? '#22c55e' : '#f43f5e';
           ctx.fill();
           ctx.lineWidth = 2.5;
@@ -409,10 +423,10 @@ window.TheraView = (function () {
       ctx.setLineDash([12, 8]);
       ctx.strokeStyle = st.calibStatus.allRequiredOk ? '#4ade80' : 'rgba(250, 204, 21, 0.6)';
       ctx.lineWidth = 3;
-      ctx.strokeRect(w * 0.12, h * 0.15, w * 0.76, h * 0.76);
+      ctx.strokeRect(w * 0.11, h * 0.14, w * 0.78, h * 0.78);
       ctx.restore();
 
-      drawCalibrationGuides(model, personDetected ? landmarks : null, w, h);
+      drawCalibrationGuides(model, w, h);
       if (personDetected) drawSkeleton(model, landmarks, true);
       return;
     }
