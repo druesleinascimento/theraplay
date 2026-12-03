@@ -5,81 +5,107 @@ window.TheraModel = (function () {
       calibTitle: 'Trava Postural: Cintura pra Cima',
       focusOptions: [
         {
-          value: 'bilateral',
-          title: 'Alcance Bilateral Livre',
-          desc: 'Alvos verdes superiores distribuídos amplamente acima da linha do quadril.'
-        },
-        {
           value: 'midline',
-          title: 'Cruzamento de Linha Média',
-          desc: 'Alterna os lados para estimular alcance contralateral e rotação de tronco.'
+          title: 'Cruzamento de Linha Média (Trava Contralateral)',
+          desc: 'Alvo no lado esquerdo exige Mão Direita; alvo no lado direito exige Mão Esquerda.',
+          strictLock: true,
+          lockLabel: 'TRAVA DE MÃO'
         },
         {
           value: 'upper',
-          title: 'Elevação Acima dos Ombros',
-          desc: 'Posiciona os alvos acima da linha biacromial calibrada para amplitude de flexão/abdução.'
+          title: 'Elevação Acima dos Ombros (Alternada)',
+          desc: 'Alvos acima da linha biacromial alternando Mão Direita e Mão Esquerda.',
+          strictLock: true,
+          lockLabel: 'TRAVA DE MÃO'
         },
         {
           value: 'right',
-          title: 'Foco Hemicorpo Direito',
-          desc: 'Concentra os estímulos no campo motor direito do paciente.'
+          title: 'Foco Hemicorpo Direito (Exclusivo)',
+          desc: 'Valida apenas alcances executados com a Mão Direita.',
+          strictLock: true,
+          lockLabel: 'SÓ MÃO DIR.'
         },
         {
           value: 'left',
-          title: 'Foco Hemicorpo Esquerdo',
-          desc: 'Concentra os estímulos no campo motor esquerdo do paciente.'
+          title: 'Foco Hemicorpo Esquerdo (Exclusivo)',
+          desc: 'Valida apenas alcances executados com a Mão Esquerda.',
+          strictLock: true,
+          lockLabel: 'SÓ MÃO ESQ.'
+        },
+        {
+          value: 'bilateral',
+          title: 'Alcance Bilateral Livre',
+          desc: 'Alvos superiores livres para qualquer uma das mãos.',
+          strictLock: false,
+          lockLabel: 'LIVRE'
         }
       ]
     },
     lower_body: {
-      badge: 'Cintura pra Baixo (Do Ílio pra Baixo)',
-      calibTitle: 'Trava Postural: Do Ílio pra Baixo',
+      badge: 'Cintura pra Baixo (MMII)',
+      calibTitle: 'Trava Postural: Cintura pra Baixo',
       focusOptions: [
         {
-          value: 'lower_bilateral',
-          title: 'Alcance Bilateral Baixo (Pés)',
-          desc: 'Alvos âmbar próximos ao solo para agilidade e passos laterais seguros.'
-        },
-        {
           value: 'knee_lift',
-          title: 'Elevação de Joelho (Marcha)',
-          desc: 'Alvos na altura calibrada dos joelhos para estimular flexão de quadril.'
+          title: 'Elevação Alternada de Joelho (Marcha)',
+          desc: 'Alterna Joelho Direito e Joelho Esquerdo na altura calibrada.',
+          strictLock: true,
+          lockLabel: 'TRAVA DE JOELHO'
         },
         {
           value: 'right',
-          title: 'Foco Membro Inferior Direito',
-          desc: 'Concentra os estímulos no membro inferior direito.'
+          title: 'Foco Membro Inferior Direito (Exclusivo)',
+          desc: 'Valida apenas toques executados com o Pé Direito.',
+          strictLock: true,
+          lockLabel: 'SÓ PÉ DIR.'
         },
         {
           value: 'left',
-          title: 'Foco Membro Inferior Esquerdo',
-          desc: 'Concentra os estímulos no membro inferior esquerdo.'
+          title: 'Foco Membro Inferior Esquerdo (Exclusivo)',
+          desc: 'Valida apenas toques executados com o Pé Esquerdo.',
+          strictLock: true,
+          lockLabel: 'SÓ PÉ ESQ.'
+        },
+        {
+          value: 'lower_bilateral',
+          title: 'Alcance Bilateral Baixo Livre',
+          desc: 'Alvos próximos ao solo livres para qualquer um dos pés.',
+          strictLock: false,
+          lockLabel: 'LIVRE'
         }
       ]
     },
     full_body: {
-      badge: 'Corpo Inteiro (Mãos Alto + Pés Baixo)',
+      badge: 'Corpo Inteiro (Global)',
       calibTitle: 'Trava Postural: Corpo Inteiro',
       focusOptions: [
         {
-          value: 'full_alternating',
-          title: 'Alternado: Mão (Alto) e Pé (Baixo)',
-          desc: 'Alvos verdes nascem altos para as mãos; alvos âmbar nascem baixos para os pés (anti-queda).'
-        },
-        {
           value: 'full_midline',
           title: 'Cruzamento de Linha Média Global',
-          desc: 'Alterna hemicorpos com alvos altos para MMSS e baixos para MMII.'
+          desc: 'Alterna Mãos (alto) e Pés (baixo) exigindo o membro contralateral.',
+          strictLock: true,
+          lockLabel: 'TRAVA GLOBAL'
+        },
+        {
+          value: 'full_alternating',
+          title: 'Alternado: Mão (Alto) e Pé (Baixo)',
+          desc: 'Alvos altos para as mãos e alvos baixos para os pés.',
+          strictLock: false,
+          lockLabel: 'MÃO / PÉ'
         },
         {
           value: 'full_upper_only',
-          title: 'Somente Alvos Superiores (Mão)',
-          desc: 'Mantém rastreio de corpo inteiro com estímulos exclusivos para membros superiores.'
+          title: 'Somente Membros Superiores (Mãos)',
+          desc: 'Rastreio global com estímulos exclusivos para as mãos.',
+          strictLock: false,
+          lockLabel: 'SÓ MÃOS'
         },
         {
           value: 'full_lower_only',
-          title: 'Somente Alvos Inferiores (Pé)',
-          desc: 'Mantém rastreio de corpo inteiro com estímulos baixos exclusivos para os pés.'
+          title: 'Somente Membros Inferiores (Pés)',
+          desc: 'Rastreio global com estímulos exclusivos para os pés.',
+          strictLock: false,
+          lockLabel: 'SÓ PÉS'
         }
       ]
     }
@@ -88,8 +114,8 @@ window.TheraModel = (function () {
   const state = {
     durationSec: 60,
     segmentMode: 'upper_body',
-    focusMode: 'bilateral',
-    qualityMode: 'ultra',
+    focusMode: 'midline',
+    qualityMode: 'hd',
     cameraFacing: 'user',
     targetScale: 0.098,
     projectorMode: false,
@@ -124,9 +150,12 @@ window.TheraModel = (function () {
     smoothedLandmarks: null,
     lastAiUpdateTime: 0,
 
+    lastWrongWarnTime: 0,
+    wrongLimbBanner: null,
+
     ecoThrottle: false,
     lowFpsStreak: 0,
-    currentFps: 0,
+    currentFps: 60,
     drawRect: { x: 0, y: 0, w: 640, h: 480 },
 
     metrics: {
@@ -138,13 +167,14 @@ window.TheraModel = (function () {
       hitsUpper: 0,
       hitsLower: 0,
       midlineCrossings: 0,
+      wrongLimbAttempts: 0,
       zones: { supEsq: 0, supDir: 0, infEsq: 0, infDir: 0 }
     }
   };
 
   function updateDrawRect(canvasW, canvasH, videoW, videoH) {
-    const vw = videoW || 320;
-    const vh = videoH || 240;
+    const vw = videoW || 1280;
+    const vh = videoH || 720;
     const vAspect = vw / vh;
     const cAspect = canvasW / canvasH;
     if (cAspect > vAspect) {
@@ -168,7 +198,7 @@ window.TheraModel = (function () {
   function getProportionalTargetRadius(canvasW, canvasH) {
     const minDim = Math.min(canvasW, canvasH);
     const boost = state.projectorMode ? 1.12 : 1.0;
-    return Math.max(22, Math.round(minDim * state.targetScale * boost));
+    return Math.max(24, Math.round(minDim * state.targetScale * boost));
   }
 
   function updateSmoothedLandmarks(raw) {
@@ -182,8 +212,8 @@ window.TheraModel = (function () {
       for (let i = 0; i < raw.length; i++) {
         const prev = state.smoothedLandmarks[i];
         const curr = raw[i];
-        prev.x += (curr.x - prev.x) * 0.62;
-        prev.y += (curr.y - prev.y) * 0.62;
+        prev.x += (curr.x - prev.x) * 0.64;
+        prev.y += (curr.y - prev.y) * 0.64;
         prev.visibility = curr.visibility;
       }
     }
@@ -203,7 +233,7 @@ window.TheraModel = (function () {
       return state.calibStatus;
     }
 
-    const head = isPointVisible(landmarks, 0, 0.52);
+    const head = isPointVisible(landmarks, 0, 0.5);
     const trunk = isPointVisible(landmarks, 11) && isPointVisible(landmarks, 12) &&
                   isPointVisible(landmarks, 23) && isPointVisible(landmarks, 24);
     const upper = isPointVisible(landmarks, 11) && isPointVisible(landmarks, 12) &&
@@ -248,6 +278,9 @@ window.TheraModel = (function () {
     state.floatingTexts = [];
     state.ecoThrottle = false;
     state.lowFpsStreak = 0;
+    state.calibHoldStart = 0;
+    state.lastWrongWarnTime = 0;
+    state.wrongLimbBanner = null;
     state.remainingSec = state.durationSec;
     state.metrics = {
       reactionTimesAll: [],
@@ -258,45 +291,68 @@ window.TheraModel = (function () {
       hitsUpper: 0,
       hitsLower: 0,
       midlineCrossings: 0,
+      wrongLimbAttempts: 0,
       zones: { supEsq: 0, supDir: 0, infEsq: 0, infDir: 0 }
     };
   }
 
+  function getLimbDisplayName(limbType, side, allowKnee) {
+    if (limbType === 'upper') {
+      if (side === 'right') return 'Mão Direita';
+      if (side === 'left') return 'Mão Esquerda';
+      return 'Mão';
+    }
+    if (allowKnee) {
+      if (side === 'right') return 'Joelho Direito';
+      if (side === 'left') return 'Joelho Esquerdo';
+      return 'Joelho';
+    }
+    if (side === 'right') return 'Pé Direito';
+    if (side === 'left') return 'Pé Esquerdo';
+    return 'Pé';
+  }
+
   function spawnTarget(canvasW, canvasH) {
     const radius = getProportionalTargetRadius(canvasW, canvasH);
-    const marginX = Math.max(48, radius + 18);
-    const marginTop = Math.max(66, radius + 24);
-    const marginBottom = Math.max(32, radius + 14);
+    const marginX = Math.max(54, radius + 22);
+    const marginTop = Math.max(82, radius + 30);
+    const marginBottom = Math.max(36, radius + 16);
 
     state.targetCount += 1;
 
     let limbType = 'upper';
-    let label = 'MÃO';
+    let requiredSide = null; // 'right' | 'left' | null
     let allowKnee = false;
-    let promptText = 'Alvo Verde: Toque com a MÃO';
 
     if (state.segmentMode === 'upper_body') {
       limbType = 'upper';
-      label = 'MÃO';
+      if (state.focusMode === 'midline' || state.focusMode === 'upper') {
+        requiredSide = (state.targetCount % 2 === 1) ? 'right' : 'left';
+      } else if (state.focusMode === 'right') {
+        requiredSide = 'right';
+      } else if (state.focusMode === 'left') {
+        requiredSide = 'left';
+      }
     } else if (state.segmentMode === 'lower_body') {
       limbType = 'lower';
       allowKnee = (state.focusMode === 'knee_lift');
-      label = allowKnee ? 'JOELHO' : 'PÉ';
-      promptText = allowKnee ? 'Alvo Âmbar: Eleve o JOELHO' : 'Alvo Âmbar (Baixo): Toque com o PÉ';
+      if (state.focusMode === 'knee_lift') {
+        requiredSide = (state.targetCount % 2 === 1) ? 'right' : 'left';
+      } else if (state.focusMode === 'right') {
+        requiredSide = 'right';
+      } else if (state.focusMode === 'left') {
+        requiredSide = 'left';
+      }
     } else {
       if (state.focusMode === 'full_upper_only') {
         limbType = 'upper';
-        label = 'MÃO';
       } else if (state.focusMode === 'full_lower_only') {
         limbType = 'lower';
-        label = 'PÉ';
-        promptText = 'Alvo Âmbar (Baixo): Toque com o PÉ';
+      } else if (state.focusMode === 'full_midline') {
+        limbType = (state.targetCount % 2 === 1) ? 'upper' : 'lower';
+        requiredSide = (Math.ceil(state.targetCount / 2) % 2 === 1) ? 'right' : 'left';
       } else {
         limbType = (state.targetCount % 2 === 1) ? 'upper' : 'lower';
-        label = limbType === 'upper' ? 'MÃO' : 'PÉ';
-        promptText = limbType === 'upper'
-          ? 'Alvo Verde (Alto): Toque com a MÃO'
-          : 'Alvo Âmbar (Baixo): Toque com o PÉ';
       }
     }
 
@@ -305,26 +361,40 @@ window.TheraModel = (function () {
     const refHipY = state.baseline.calibrated ? state.baseline.hipCenterY : (canvasH * 0.54);
     const refKneeY = state.baseline.calibrated ? state.baseline.kneeCenterY : (canvasH * 0.72);
 
+    // Coordenadas de tela onde está o lado anatômico do paciente
+    const anatomicalRightOnRight = state.mirror;
+    const screenSideForRightLimb = anatomicalRightOnRight ? 'right' : 'left';
+    const screenSideForLeftLimb = anatomicalRightOnRight ? 'left' : 'right';
+
+    let desiredScreenSide = null;
+    if (state.focusMode === 'midline' || state.focusMode === 'full_midline') {
+      // Cruzamento de linha média: membro direito cruza para o lado esquerdo do corpo e vice-versa
+      desiredScreenSide = (requiredSide === 'right') ? screenSideForLeftLimb : screenSideForRightLimb;
+    } else if (requiredSide === 'right') {
+      desiredScreenSide = screenSideForRightLimb;
+    } else if (requiredSide === 'left') {
+      desiredScreenSide = screenSideForLeftLimb;
+    }
+
     let minX = marginX;
     let maxX = canvasW - marginX;
+    if (desiredScreenSide === 'right') {
+      minX = Math.max(marginX, refMidX + 26);
+    } else if (desiredScreenSide === 'left') {
+      maxX = Math.min(canvasW - marginX, refMidX - 26);
+    }
+
     let minY = marginTop;
     let maxY = canvasH - marginBottom;
 
     if (limbType === 'upper') {
       minY = marginTop;
       maxY = state.baseline.calibrated
-        ? Math.max(marginTop + 36, Math.min(canvasH * 0.56, refHipY - radius - 8))
-        : (canvasH * 0.52);
+        ? Math.max(marginTop + 36, Math.min(canvasH * 0.58, refHipY - radius - 8))
+        : (canvasH * 0.54);
 
       if (state.focusMode === 'upper') {
-        maxY = Math.max(marginTop + 26, Math.min(canvasH * 0.46, refShoulderY - 8));
-      } else if (state.focusMode === 'right') {
-        minX = Math.max(marginX, refMidX + 20);
-      } else if (state.focusMode === 'left') {
-        maxX = Math.min(canvasW - marginX, refMidX - 20);
-      } else if (state.focusMode === 'midline' || state.focusMode === 'full_midline') {
-        if (state.targetCount % 2 === 1) maxX = Math.min(canvasW - marginX, refMidX - 24);
-        else minX = Math.max(marginX, refMidX + 24);
+        maxY = Math.max(marginTop + 26, Math.min(canvasH * 0.45, refShoulderY - 8));
       }
     } else {
       if (state.segmentMode === 'lower_body' && state.focusMode === 'knee_lift') {
@@ -337,15 +407,6 @@ window.TheraModel = (function () {
         minY = Math.min(canvasH - marginBottom - 26, safeLowStart);
         maxY = canvasH - marginBottom;
       }
-
-      if (state.focusMode === 'right') {
-        minX = Math.max(marginX, refMidX + 18);
-      } else if (state.focusMode === 'left') {
-        maxX = Math.min(canvasW - marginX, refMidX - 18);
-      } else if (state.focusMode === 'full_midline') {
-        if (state.targetCount % 2 === 1) maxX = Math.min(canvasW - marginX, refMidX - 24);
-        else minX = Math.max(marginX, refMidX + 24);
-      }
     }
 
     if (maxX <= minX) { minX = marginX; maxX = canvasW - marginX; }
@@ -353,11 +414,37 @@ window.TheraModel = (function () {
 
     let x = minX + Math.random() * (maxX - minX);
     let y = minY + Math.random() * (maxY - minY);
-    if (state.target && Math.hypot(x - state.target.x, y - state.target.y) < radius * 2.1) {
+    if (state.target && Math.hypot(x - state.target.x, y - state.target.y) < radius * 2.0 && !desiredScreenSide) {
       x = canvasW - x;
     }
 
-    state.target = { limbType, label, allowKnee, promptText, x, y, r: radius, pulse: 0 };
+    let label = 'MÃO';
+    if (limbType === 'upper') {
+      label = requiredSide === 'right' ? 'MÃO DIR.' : (requiredSide === 'left' ? 'MÃO ESQ.' : 'MÃO');
+    } else if (allowKnee) {
+      label = requiredSide === 'right' ? 'JOELHO D' : (requiredSide === 'left' ? 'JOELHO E' : 'JOELHO');
+    } else {
+      label = requiredSide === 'right' ? 'PÉ DIR.' : (requiredSide === 'left' ? 'PÉ ESQ.' : 'PÉ');
+    }
+
+    const fullLimbName = getLimbDisplayName(limbType, requiredSide, allowKnee);
+    const isCrossing = (state.focusMode === 'midline' || state.focusMode === 'full_midline');
+    const promptText = isCrossing
+      ? `Cruze a linha média com: ${fullLimbName.toUpperCase()}`
+      : `Toque o alvo com: ${fullLimbName.toUpperCase()}`;
+
+    state.target = {
+      limbType,
+      requiredSide,
+      allowKnee,
+      label,
+      fullLimbName,
+      promptText,
+      x,
+      y,
+      r: radius,
+      pulse: 0
+    };
     state.targetSpawnTime = performance.now();
     return state.target;
   }
@@ -371,22 +458,21 @@ window.TheraModel = (function () {
       }
     };
 
-    if (state.segmentMode === 'upper_body' || state.segmentMode === 'full_body') {
-      add(16, 'right', 'upper');
-      add(20, 'right', 'upper');
-      add(15, 'left', 'upper');
-      add(19, 'left', 'upper');
+    // Sempre rastreia mãos e pés/joelhos disponíveis para detectar tentativas com segmento errado
+    add(16, 'right', 'upper');
+    add(20, 'right', 'upper');
+    add(15, 'left', 'upper');
+    add(19, 'left', 'upper');
+
+    add(28, 'right', 'lower');
+    add(32, 'right', 'lower');
+    add(27, 'left', 'lower');
+    add(31, 'left', 'lower');
+    if (state.segmentMode === 'lower_body') {
+      add(26, 'right', 'lower', true);
+      add(25, 'left', 'lower', true);
     }
-    if (state.segmentMode === 'lower_body' || state.segmentMode === 'full_body') {
-      add(28, 'right', 'lower');
-      add(32, 'right', 'lower');
-      add(27, 'left', 'lower');
-      add(31, 'left', 'lower');
-      if (state.segmentMode === 'lower_body') {
-        add(26, 'right', 'lower', true);
-        add(25, 'left', 'lower', true);
-      }
-    }
+
     return effectors;
   }
 
@@ -402,12 +488,46 @@ window.TheraModel = (function () {
     return state.baseline.calibrated ? state.baseline.hipCenterX : (canvasW / 2);
   }
 
-  function registerHit(effector, midlineX, canvasW, canvasH) {
+  function evaluateEffectorContact(effector, midlineX, hitPad, canvasW, canvasH) {
     const t = state.target;
     if (!t) return null;
 
+    const dist = Math.hypot(effector.x - t.x, effector.y - t.y);
+    if (dist > t.r + hitPad) return null;
+
+    const sameLimbGroup = effector.limbGroup === t.limbType;
+    const kneeAllowed = !effector.isKnee || t.allowKnee;
+    const sideAllowed = !t.requiredSide || effector.side === t.requiredSide;
+
+    // 1. TENTATIVA COM EXTREMIDADE ERRADA (BLOQUEIO + AVISO)
+    if (!sameLimbGroup || !kneeAllowed || !sideAllowed) {
+      const now = performance.now();
+      if (now - state.lastWrongWarnTime > 950) {
+        state.lastWrongWarnTime = now;
+        state.metrics.wrongLimbAttempts += 1;
+        const warnText = `Use: ${t.fullLimbName}!`;
+        state.wrongLimbBanner = {
+          text: warnText,
+          until: now + 1500,
+          requiredSide: t.requiredSide,
+          requiredLimb: t.limbType
+        };
+        state.floatingTexts.push({
+          x: t.x,
+          y: t.y - t.r - 8,
+          text: warnText,
+          alpha: 1,
+          color: '#fb7185'
+        });
+        return { status: 'wrong_limb', warnText };
+      }
+      return { status: 'ignored' };
+    }
+
+    // 2. ACERTO VALIDADO PELA EXTREMIDADE CORRETA
     const reactionMs = Math.min(10000, Math.max(120, Math.round(performance.now() - state.targetSpawnTime)));
     state.score += 1;
+    state.wrongLimbBanner = null;
     state.metrics.reactionTimesAll.push(reactionMs);
 
     if (t.limbType === 'upper') state.metrics.hitsUpper += 1;
@@ -434,7 +554,10 @@ window.TheraModel = (function () {
     else if (!isTop && isLeft) state.metrics.zones.infEsq += 1;
     else state.metrics.zones.infDir += 1;
 
-    const burstColor = t.limbType === 'upper' ? '#4ade80' : '#fbbf24';
+    const burstColor = t.requiredSide === 'left'
+      ? '#38bdf8'
+      : (t.limbType === 'upper' ? '#4ade80' : '#fbbf24');
+
     state.shockwaves.push({ x: t.x, y: t.y, r: t.r, alpha: 0.95, color: burstColor });
 
     if (!state.ecoThrottle) {
@@ -462,7 +585,7 @@ window.TheraModel = (function () {
 
     const hitLimb = t.limbType;
     spawnTarget(canvasW, canvasH);
-    return { hitLimb, reactionMs, crossed };
+    return { status: 'hit', hitLimb, reactionMs, crossed };
   }
 
   function avg(arr) {
@@ -470,7 +593,7 @@ window.TheraModel = (function () {
   }
 
   function buildAndSaveReport() {
-    const elapsedSec = Math.max(1, state.durationSec - state.remainingSec);
+    const elapsedSec = Math.max(1, state.durationSec - Math.max(0, state.remainingSec));
     const avgAll = avg(state.metrics.reactionTimesAll);
     const avgRight = avg(state.metrics.reactionTimesRight);
     const avgLeft = avg(state.metrics.reactionTimesLeft);
@@ -481,17 +604,18 @@ window.TheraModel = (function () {
 
     const segLabel = {
       upper_body: 'Cintura pra Cima (Sentado — Tronco e MMSS)',
-      lower_body: 'Cintura pra Baixo (Do Ílio pra Baixo — MMII)',
-      full_body: 'Corpo Inteiro (Alvos Superiores Mão + Inferiores Pé)'
-    }[state.segmentMode];
+      lower_body: 'Cintura pra Baixo (MMII)',
+      full_body: 'Corpo Inteiro (Global)'
+    }[state.segmentMode] || 'Sessão Terapêutica';
 
+    const displayPatient = (state.patientName && state.patientName.trim()) ? state.patientName.trim() : 'Não identificado';
     const z = state.metrics.zones;
     const dateStr = new Date().toLocaleString('pt-BR');
     const calibSummary = state.baseline.calibrated
       ? `${state.baseline.method} (Largura biacromial: ${state.baseline.shoulderWidthPx}px)`
       : state.baseline.method;
 
-    let segmentBreakdown = `- Cruzamentos de Linha Média Executados: ${state.metrics.midlineCrossings}`;
+    let segmentBreakdown = `- Cruzamentos de Linha Média Executados: ${state.metrics.midlineCrossings}\n- Tentativas com Extremidade Incorreta (Bloqueadas): ${state.metrics.wrongLimbAttempts}`;
     let extraLabel = 'Linha Média';
     let extraValue = String(state.metrics.midlineCrossings);
 
@@ -501,13 +625,13 @@ window.TheraModel = (function () {
       extraValue = `${state.metrics.hitsUpper} / ${state.metrics.hitsLower}`;
     }
 
-    const reportText = `RELATÓRIO DE INTERVENÇÃO FISIOTERAPÊUTICA INTERATIVA (THERAPLAY)\nData/Hora: ${dateStr}\nPaciente: ${state.patientName}\nEnquadramento: ${segLabel}\nCalibração Postural Pré-Sessão: ${calibSummary}\nTempo Efetivo de Atividade: ${elapsedSec}s (Configurado: ${state.durationSec}s)\n\nINDICADORES BIOMECÂNICOS E VISOMOTORES:\n- Alcances/Acertos Totais: ${state.score} (${(state.score / (elapsedSec / 60)).toFixed(1)} alcances/min)\n- Tempo Médio de Reação Global: ${avgAll ? avgAll + ' ms' : 'N/A'}\n- Desempenho Lado Direito: ${state.metrics.hitsRight} acertos (Reação média: ${avgRight ? avgRight + ' ms' : 'N/A'})\n- Desempenho Lado Esquerdo: ${state.metrics.hitsLeft} acertos (Reação média: ${avgLeft ? avgLeft + ' ms' : 'N/A'})\n- Índice de Simetria Bilateral: ${totalSideHits ? symmetryPct + '%' : 'N/A'}\n${segmentBreakdown}\n- Distribuição Espacial: Sup. Esq (${z.supEsq}) | Sup. Dir (${z.supDir}) | Inf. Esq (${z.infEsq}) | Inf. Dir (${z.infDir})`;
+    const reportText = `RELATÓRIO DE INTERVENÇÃO FISIOTERAPÊUTICA INTERATIVA (THERAPLAY)\nData/Hora: ${dateStr}\nPaciente: ${displayPatient}\nEnquadramento: ${segLabel}\nCalibração Postural Pré-Sessão: ${calibSummary}\nTempo Efetivo de Atividade: ${elapsedSec}s (Configurado: ${state.durationSec}s)\n\nINDICADORES BIOMECÂNICOS E VISOMOTORES:\n- Alcances/Acertos Validados: ${state.score} (${(state.score / (elapsedSec / 60)).toFixed(1)} alcances/min)\n- Tempo Médio de Reação Global: ${avgAll ? avgAll + ' ms' : 'N/A'}\n- Desempenho Lado Direito: ${state.metrics.hitsRight} acertos (Reação média: ${avgRight ? avgRight + ' ms' : 'N/A'})\n- Desempenho Lado Esquerdo: ${state.metrics.hitsLeft} acertos (Reação média: ${avgLeft ? avgLeft + ' ms' : 'N/A'})\n- Índice de Simetria Bilateral: ${totalSideHits ? symmetryPct + '%' : 'N/A'}\n${segmentBreakdown}\n- Distribuição Espacial: Sup. Esq (${z.supEsq}) | Sup. Dir (${z.supDir}) | Inf. Esq (${z.infEsq}) | Inf. Dir (${z.infDir})`;
 
     try {
       const list = JSON.parse(localStorage.getItem('theraplay_sessions_v1') || '[]');
       list.unshift({
         date: dateStr,
-        patient: state.patientName,
+        patient: displayPatient,
         score: state.score,
         avgMs: avgAll,
         symmetry: symmetryPct,
@@ -559,7 +683,7 @@ window.TheraModel = (function () {
     spawnTarget,
     getActiveEffectors,
     getBodyAxisX,
-    registerHit,
+    evaluateEffectorContact,
     buildAndSaveReport,
     getHistory,
     clearHistory
