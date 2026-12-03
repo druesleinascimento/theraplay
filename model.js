@@ -74,11 +74,11 @@ window.TheraModel = (function () {
       head: false,
       sternum: false,
       navel: false,
+      rElbow: false,
+      lElbow: false,
+      rHand: false,
+      lHand: false,
       arms90: false,
-      trunk: false,
-      upper: false,
-      pelvis: false,
-      lower: false,
       allRequiredOk: false,
       hint: ''
     },
@@ -115,7 +115,6 @@ window.TheraModel = (function () {
     currentFps: 60,
     drawRect: { x: 0, y: 0, w: 640, h: 480 },
 
-    // Registro técnico temporário de desempenho da sessão
     perf: {
       fpsSamples: [],
       minFps: 0,
@@ -126,7 +125,7 @@ window.TheraModel = (function () {
       configuredQuality: 'HD Nítido (720p)',
       actualCameraRes: '--',
       canvasRenderRes: '--',
-      aiInputRes: '256×144',
+      aiInputRes: '384×216',
       aiLatencySamples: [],
       cameraFacingLabel: 'Frontal (Selfie)'
     },
@@ -185,22 +184,29 @@ window.TheraModel = (function () {
       for (let i = 0; i < raw.length; i++) {
         const prev = state.smoothedLandmarks[i];
         const curr = raw[i];
-        prev.x += (curr.x - prev.x) * 0.64;
-        prev.y += (curr.y - prev.y) * 0.64;
-        prev.visibility = curr.visibility;
+        const vis = curr.visibility !== undefined ? curr.visibility : 1;
+        // Só atualiza posição se o ponto tiver confiança mínima; caso contrário mantém e atenua visibilidade
+        if (vis >= 0.35) {
+          const alpha = (i >= 13 && i <= 22) ? 0.58 : 0.45;
+          prev.x += (curr.x - prev.x) * alpha;
+          prev.y += (curr.y - prev.y) * alpha;
+          prev.visibility = prev.visibility * 0.3 + vis * 0.7;
+        } else {
+          prev.visibility = prev.visibility * 0.75;
+        }
       }
     }
     state.lastAiUpdateTime = performance.now();
   }
 
-  function isPointVisible(landmarks, idx, minVis = 0.45) {
+  function isPointVisible(landmarks, idx, minVis = 0.48) {
     const lm = landmarks[idx];
     if (!lm) return false;
     return (lm.visibility === undefined || lm.visibility >= minVis) &&
       lm.x >= 0.02 && lm.x <= 0.98 && lm.y >= 0.02 && lm.y <= 0.98;
   }
 
-  // Calcula os pontos anatômicos superiores específicos: Cabeça, Linha do Esterno, Umbigo/Barriga e Membros Superiores
+  // Pontos anatômicos superiores ancorados na cintura escapular e cabeça (sem saltos de quadril cortado)
   function getUpperAnatomicalPoints(landmarks) {
     if (!landmarks || landmarks.length === 0) return null;
     const headLm = landmarks[0];
@@ -209,8 +215,9 @@ window.TheraModel = (function () {
     const lHip = landmarks[23];
     const rHip = landmarks[24];
 
-    const hasShoulders = isPointVisible(landmarks, 11, 0.42) && isPointVisible(landmarks, 12, 0.42);
-    const hasHips = isPointVisible(landmarks, 23, 0.32) && isPointVisible(landmarks, 24, 0.32);
+    const hasShoulders = isPointVisible(landmarks, 11, 0.48) && isPointVisible(landmarks, 12, 0.48);
+    const hasReliableHips = isPointVisible(landmarks, 23, 0.68) && isPointVisible(landmarks, 24, 0.68) &&
+      lHip.y <= 0.90 && rHip.y <= 0.90;
 
     let sternum = null;
     let navel = null;
@@ -218,75 +225,77 @@ window.TheraModel = (function () {
     if (hasShoulders) {
       const shMidX = (lSh.x + rSh.x) / 2;
       const shMidY = (lSh.y + rSh.y) / 2;
-      const shWidth = Math.abs(lSh.x - rSh.x);
+      const shWidth = Math.max(0.08, Math.abs(lSh.x - rSh.x));
 
-      // Linha do esterno: centro do peito logo abaixo da fúrcula esternal
+      // Linha do esterno: centro do tórax logo abaixo da fúrcula esternal
+      const sternumNormY = Math.min(0.94, shMidY + shWidth * 0.24);
       sternum = {
         x: toScreenX(shMidX),
-        y: toScreenY(Math.min(0.95, shMidY + shWidth * 0.22)),
+        y: toScreenY(sternumNormY),
         ok: true
       };
 
-      // Umbigo / Barriga: ~72% do vetor entre ombros e cristas ilíacas (ou projeção anatômica do tronco)
-      if (hasHips) {
+      // Umbigo / Barriga: projeção anatômica estável a partir dos ombros (blenda quadril só se muito nítido)
+      let navNormX = shMidX;
+      let navNormY = shMidY + shWidth * 1.05;
+
+      if (hasReliableHips) {
         const hipMidX = (lHip.x + rHip.x) / 2;
         const hipMidY = (lHip.y + rHip.y) / 2;
-        const navNormX = shMidX + (hipMidX - shMidX) * 0.72;
-        const navNormY = shMidY + (hipMidY - shMidY) * 0.72;
-        navel = {
-          x: toScreenX(navNormX),
-          y: toScreenY(navNormY),
-          ok: navNormY <= 0.97
-        };
-      } else {
-        const estNavY = shMidY + shWidth * 1.15;
-        navel = {
-          x: toScreenX(shMidX),
-          y: toScreenY(Math.min(0.96, estNavY)),
-          ok: estNavY <= 0.96
-        };
+        navNormX = shMidX + (hipMidX - shMidX) * 0.72;
+        navNormY = navNormY * 0.5 + (shMidY + (hipMidY - shMidY) * 0.72) * 0.5;
       }
+
+      navel = {
+        x: toScreenX(navNormX),
+        y: toScreenY(Math.min(0.96, navNormY)),
+        ok: navNormY <= 0.96
+      };
     }
 
-    const head = isPointVisible(landmarks, 0, 0.45)
+    const head = isPointVisible(landmarks, 0, 0.48)
       ? { x: toScreenX(headLm.x), y: toScreenY(headLm.y), ok: true }
       : null;
 
     return { head, sternum, navel };
   }
 
-  // Verifica se os braços estão na posição de referência "Mãos ao Alto (90°/90°)"
+  // Valida separadamente Cotovelo Dir/Esq (abdução ~90°) e Mão Dir/Esq (elevação ~90° acima do cotovelo)
   function evaluateArms90Position(landmarks) {
-    const reqIndices = [11, 12, 13, 14, 15, 16];
-    for (let i = 0; i < reqIndices.length; i++) {
-      if (!isPointVisible(landmarks, reqIndices[i], 0.45)) {
-        return { ok: false, reason: 'Mantenha ombros, cotovelos e mãos visíveis na câmera.' };
-      }
-    }
+    const lShOk = isPointVisible(landmarks, 11, 0.48);
+    const rShOk = isPointVisible(landmarks, 12, 0.48);
+    const lElOk = isPointVisible(landmarks, 13, 0.48);
+    const rElOk = isPointVisible(landmarks, 14, 0.48);
+    const lWrOk = isPointVisible(landmarks, 15, 0.48);
+    const rWrOk = isPointVisible(landmarks, 16, 0.48);
 
     const lSh = landmarks[11], rSh = landmarks[12];
     const lEl = landmarks[13], rEl = landmarks[14];
     const lWr = landmarks[15], rWr = landmarks[16];
 
-    const shSpan = Math.max(0.08, Math.abs(lSh.x - rSh.x));
+    const shSpan = (lShOk && rShOk) ? Math.max(0.08, Math.abs(lSh.x - rSh.x)) : 0.22;
 
-    // Em coordenadas normalizadas, Y menor = mais alto na tela.
-    // Na posição 90°/90° ("mãos ao alto"):
-    // 1) Mãos/punhos devem estar acima dos cotovelos (wrist.y < elbow.y)
-    // 2) Cotovelos devem estar próximos à altura dos ombros (abdução ~90°)
-    const rightHandUp = rWr.y < (rEl.y - shSpan * 0.15);
-    const leftHandUp = lWr.y < (lEl.y - shSpan * 0.15);
-    const rightElbowAt90 = Math.abs(rEl.y - rSh.y) <= shSpan * 0.85;
-    const leftElbowAt90 = Math.abs(lEl.y - lSh.y) <= shSpan * 0.85;
+    const rElbow = rShOk && rElOk && (Math.abs(rEl.y - rSh.y) <= shSpan * 0.90);
+    const lElbow = lShOk && lElOk && (Math.abs(lEl.y - lSh.y) <= shSpan * 0.90);
 
-    if (!rightHandUp || !leftHandUp) {
-      return { ok: false, reason: 'Eleve as duas mãos acima dos cotovelos (posição mãos ao alto 90°).' };
-    }
-    if (!rightElbowAt90 || !leftElbowAt90) {
-      return { ok: false, reason: 'Alinhe os cotovelos na altura dos ombros (abdução a 90°).' };
+    const rHand = rElOk && rWrOk && (rWr.y < rEl.y - shSpan * 0.12);
+    const lHand = lElOk && lWrOk && (lWr.y < lEl.y - shSpan * 0.12);
+
+    let reason = '';
+    if (!rElbow || !lElbow) {
+      reason = 'Alinhe os cotovelos direito e esquerdo na altura dos ombros (90°).';
+    } else if (!rHand || !lHand) {
+      reason = 'Eleve as duas mãos acima dos cotovelos (posição mãos ao alto 90°).';
     }
 
-    return { ok: true, reason: '' };
+    return {
+      ok: rElbow && lElbow && rHand && lHand,
+      rElbow,
+      lElbow,
+      rHand,
+      lHand,
+      reason
+    };
   }
 
   function evaluatePosturalLock(landmarks) {
@@ -295,11 +304,11 @@ window.TheraModel = (function () {
         head: false,
         sternum: false,
         navel: false,
+        rElbow: false,
+        lElbow: false,
+        rHand: false,
+        lHand: false,
         arms90: false,
-        trunk: false,
-        upper: false,
-        pelvis: false,
-        lower: false,
         allRequiredOk: false,
         hint: 'Posicione o paciente à frente da câmera seguindo os guias na tela.'
       };
@@ -311,25 +320,24 @@ window.TheraModel = (function () {
     const sternum = Boolean(upperPts && upperPts.sternum && upperPts.sternum.ok);
     const navel = Boolean(upperPts && upperPts.navel && upperPts.navel.ok);
     const armsCheck = evaluateArms90Position(landmarks);
-    const arms90 = armsCheck.ok;
 
-    const allRequiredOk = head && sternum && navel && arms90;
+    const allRequiredOk = head && sternum && navel && armsCheck.ok;
 
     let hint = '';
     if (!head) hint = 'Enquadre a cabeça no marcador superior.';
     else if (!sternum) hint = 'Alinhe os ombros para detectar a linha do esterno.';
     else if (!navel) hint = 'Afaste um pouco para enquadrar a região do umbigo/barriga.';
-    else if (!arms90) hint = armsCheck.reason;
+    else if (!armsCheck.ok) hint = armsCheck.reason;
 
     state.calibStatus = {
       head,
       sternum,
       navel,
-      arms90,
-      trunk: sternum && navel,
-      upper: arms90,
-      pelvis: navel,
-      lower: false,
+      rElbow: armsCheck.rElbow,
+      lElbow: armsCheck.lElbow,
+      rHand: armsCheck.rHand,
+      lHand: armsCheck.lHand,
+      arms90: armsCheck.ok,
       allRequiredOk,
       hint
     };
@@ -339,13 +347,10 @@ window.TheraModel = (function () {
   function capturePosturalBaseline(methodLabel, canvasW, canvasH) {
     const lm = state.smoothedLandmarks;
     const hasShoulders = lm && lm[11] && lm[12];
-    const hasHips = lm && lm[23] && lm[24];
     const upperPts = lm ? getUpperAnatomicalPoints(lm) : null;
 
     const shCenterX = hasShoulders ? (toScreenX(lm[11].x) + toScreenX(lm[12].x)) / 2 : canvasW * 0.5;
     const shCenterY = hasShoulders ? (toScreenY(lm[11].y) + toScreenY(lm[12].y)) / 2 : canvasH * 0.34;
-    const hipCenterX = hasHips ? (toScreenX(lm[23].x) + toScreenX(lm[24].x)) / 2 : shCenterX;
-    const hipCenterY = hasHips ? (toScreenY(lm[23].y) + toScreenY(lm[24].y)) / 2 : canvasH * 0.68;
 
     state.baseline = {
       calibrated: Boolean(hasShoulders),
@@ -353,12 +358,12 @@ window.TheraModel = (function () {
       shoulderCenterX: shCenterX,
       shoulderCenterY: shCenterY,
       sternumX: (upperPts && upperPts.sternum) ? upperPts.sternum.x : shCenterX,
-      sternumY: (upperPts && upperPts.sternum) ? upperPts.sternum.y : canvasH * 0.40,
+      sternumY: (upperPts && upperPts.sternum) ? upperPts.sternum.y : canvasH * 0.42,
       navelX: (upperPts && upperPts.navel) ? upperPts.navel.x : shCenterX,
-      navelY: (upperPts && upperPts.navel) ? upperPts.navel.y : canvasH * 0.58,
+      navelY: (upperPts && upperPts.navel) ? upperPts.navel.y : canvasH * 0.64,
       shoulderWidthPx: hasShoulders ? Math.round(Math.abs(toScreenX(lm[11].x) - toScreenX(lm[12].x))) : 0,
-      hipCenterX,
-      hipCenterY,
+      hipCenterX: shCenterX,
+      hipCenterY: canvasH * 0.68,
       kneeCenterY: canvasH * 0.82
     };
   }
@@ -561,12 +566,11 @@ window.TheraModel = (function () {
     const effectors = [];
     const add = (idx, side, limbGroup) => {
       const lm = landmarks[idx];
-      if (lm && (lm.visibility === undefined || lm.visibility > 0.45)) {
+      if (lm && (lm.visibility === undefined || lm.visibility > 0.48)) {
         effectors.push({ x: toScreenX(lm.x), y: toScreenY(lm.y), side, limbGroup, isKnee: false });
       }
     };
 
-    // Rastreia punhos e mãos direita e esquerda
     add(16, 'right', 'upper');
     add(20, 'right', 'upper');
     add(15, 'left', 'upper');
