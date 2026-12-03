@@ -91,7 +91,7 @@
   </section>
 
   <!-- =====================================================================
-       PASSO 2 DE 3: ENQUADRAMENTO POSTURAL
+       PASSO 2 DE 3: ENQUADRAMENTO POSTURAL (MMSS ATIVO / MMII & GLOBAL BLOQUEADOS)
        ===================================================================== -->
   <section id="screen-posture" class="app-screen hidden h-[100dvh] flex-col justify-between p-4 sm:p-6 overflow-hidden">
     <div class="flex items-center justify-between gap-2">
@@ -107,50 +107,68 @@
     <div class="my-auto max-w-4xl w-full mx-auto">
       <div class="text-center mb-4">
         <h2 class="text-xl sm:text-2xl font-black text-white">Selecione o Plano Corporal</h2>
-        <p class="text-xs sm:text-sm text-slate-300 mt-1">Define os pontos anatômicos travados antes do início da terapia.</p>
+        <p class="text-xs sm:text-sm text-slate-300 mt-1">Módulo de Membros Superiores ativo com trava anatômica 90°/90°.</p>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
+        <!-- ATIVO: MEMBROS SUPERIORES -->
         <button type="button" data-seg="upper_body"
-          class="posture-card text-left p-5 rounded-3xl bg-slate-900/90 hover:bg-emerald-950/60 border-2 border-slate-800 hover:border-emerald-400 transition shadow-xl cursor-pointer flex flex-col justify-between">
+          class="posture-card text-left p-5 rounded-3xl bg-slate-900/95 hover:bg-emerald-950/60 border-2 border-emerald-500/60 hover:border-emerald-400 transition shadow-xl cursor-pointer flex flex-col justify-between">
           <div>
-            <span class="inline-block px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-              SENTADO / TRONCO
-            </span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="inline-block px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                MEMBROS SUPERIORES
+              </span>
+              <span class="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-emerald-500 text-slate-950">
+                Disponível
+              </span>
+            </div>
             <h3 class="text-lg font-black text-white mt-3">Cintura pra Cima</h3>
             <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
-              Rastreia tronco e membros superiores (alcance bilateral, cruzamento de linha média e elevação de ombro).
+              Rastreia cabeça, linha do esterno, umbigo/barriga, ombros, cotovelos e mãos (posição 90°/90°).
             </p>
           </div>
           <div class="mt-4 text-xs font-extrabold text-emerald-400">Avançar para Objetivo →</div>
         </button>
 
-        <button type="button" data-seg="lower_body"
-          class="posture-card text-left p-5 rounded-3xl bg-slate-900/90 hover:bg-amber-950/50 border-2 border-slate-800 hover:border-amber-400 transition shadow-xl cursor-pointer flex flex-col justify-between">
+        <!-- BLOQUEADO: MEMBROS INFERIORES -->
+        <button type="button" data-seg="lower_body" data-locked="true" disabled
+          class="posture-card text-left p-5 rounded-3xl bg-slate-900/45 border-2 border-slate-800/80 opacity-60 cursor-not-allowed flex flex-col justify-between select-none">
           <div>
-            <span class="inline-block px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-              MEMBROS INFERIORES
-            </span>
-            <h3 class="text-lg font-black text-white mt-3">Cintura pra Baixo</h3>
-            <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
-              Do ílio para baixo. Estímulos próximos ao solo para toque com os pés, passos laterais e elevação de joelho.
+            <div class="flex items-center justify-between gap-2">
+              <span class="inline-block px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-slate-800 text-slate-400 border border-slate-700">
+                MEMBROS INFERIORES
+              </span>
+              <span class="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                Atualizações em breve
+              </span>
+            </div>
+            <h3 class="text-lg font-black text-slate-300 mt-3">Cintura pra Baixo</h3>
+            <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+              Módulo em otimização. Disponível após estabilização completa dos membros superiores.
             </p>
           </div>
-          <div class="mt-4 text-xs font-extrabold text-amber-400">Avançar para Objetivo →</div>
+          <div class="mt-4 text-xs font-bold text-amber-300/80">🔒 Atualizações em breve</div>
         </button>
 
-        <button type="button" data-seg="full_body"
-          class="posture-card text-left p-5 rounded-3xl bg-slate-900/90 hover:bg-sky-950/50 border-2 border-slate-800 hover:border-sky-400 transition shadow-xl cursor-pointer flex flex-col justify-between">
+        <!-- BLOQUEADO: CORPO INTEIRO -->
+        <button type="button" data-seg="full_body" data-locked="true" disabled
+          class="posture-card text-left p-5 rounded-3xl bg-slate-900/45 border-2 border-slate-800/80 opacity-60 cursor-not-allowed flex flex-col justify-between select-none">
           <div>
-            <span class="inline-block px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-sky-500/20 text-sky-300 border border-sky-500/40">
-              GLOBAL / ORTOSTATISMO
-            </span>
-            <h3 class="text-lg font-black text-white mt-3">Corpo Inteiro</h3>
-            <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
-              Coordenação global alternando alvos superiores para as mãos e alvos inferiores para os pés.
+            <div class="flex items-center justify-between gap-2">
+              <span class="inline-block px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-slate-800 text-slate-400 border border-slate-700">
+                GLOBAL / ORTOSTATISMO
+              </span>
+              <span class="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                Atualizações em breve
+              </span>
+            </div>
+            <h3 class="text-lg font-black text-slate-300 mt-3">Corpo Inteiro</h3>
+            <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+              Módulo em otimização. Disponível após estabilização completa dos membros superiores.
             </p>
           </div>
-          <div class="mt-4 text-xs font-extrabold text-sky-400">Avançar para Objetivo →</div>
+          <div class="mt-4 text-xs font-bold text-amber-300/80">🔒 Atualizações em breve</div>
         </button>
       </div>
     </div>
@@ -182,7 +200,7 @@
       <div class="lg:col-span-7 bg-slate-900/85 border border-slate-800 rounded-3xl p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between mb-2">
           <h3 class="text-sm font-black text-white">Objetivo Motor da Sessão</h3>
-          <span class="text-[10px] font-bold text-emerald-300">Trava de Membro Integrada</span>
+          <span class="text-[10px] font-bold text-emerald-300">Trava de Extremidade Ativa</span>
         </div>
         <div id="focusCardsList" class="space-y-1.5 overflow-y-auto max-h-[56dvh] pr-1"></div>
       </div>
@@ -211,7 +229,7 @@
           </div>
 
           <div class="p-3 rounded-2xl bg-slate-950/90 border border-slate-800 text-[11px] text-slate-300 leading-relaxed">
-            <strong class="text-emerald-300">Trava Anti-Compensação:</strong> Nos objetivos unilaterais ou de linha média, o alvo valida apenas o membro indicado e alerta caso o paciente use o lado oposto.
+            <strong class="text-emerald-300">Calibração "Mãos ao Alto (90°/90°)":</strong> O sistema valida Cabeça, Linha do Esterno, Umbigo/Barriga e Ombros/Cotovelos/Mãos elevados a 90° antes de liberar os alvos.
           </div>
         </div>
 
@@ -226,7 +244,7 @@
   </section>
 
   <!-- =====================================================================
-       TELA 4: ARENA INTERATIVA (CALIBRAÇÃO GUIADA + JOGO)
+       TELA 4: ARENA INTERATIVA (CALIBRAÇÃO GUIADA 90°/90° + JOGO)
        ===================================================================== -->
   <section id="screen-arena" class="app-screen hidden relative w-full h-[100dvh] bg-black overflow-hidden">
     <canvas id="gameCanvas" class="w-full h-full block"></canvas>
@@ -235,7 +253,7 @@
     <div id="calibrationHud" class="hidden absolute inset-x-0 top-0 p-3 flex flex-col items-center pointer-events-none">
       <div class="max-w-xl w-full bg-slate-950/85 backdrop-blur-md border border-slate-700 rounded-2xl p-3 shadow-2xl pointer-events-auto">
         <div class="flex items-center justify-between gap-2">
-          <h3 id="calibSessionTitle" class="text-xs sm:text-sm font-black text-white">Trava Postural</h3>
+          <h3 id="calibSessionTitle" class="text-xs sm:text-sm font-black text-white">Trava Postural: Membros Superiores</h3>
           <div class="flex items-center gap-1.5">
             <button id="btnForceUnlock" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-[11px] font-extrabold text-white cursor-pointer">
               Iniciar Direto
@@ -252,7 +270,7 @@
           <div id="calibProgressBar" class="h-full bg-emerald-400 transition-all duration-150" style="width: 0%"></div>
         </div>
         <p id="calibStatusText" class="text-[11px] font-semibold text-amber-200 mt-1">
-          Alinhe os segmentos nos indicadores da tela...
+          Alinhe cabeça, esterno, umbigo e braços em 90° ("mãos ao alto")...
         </p>
       </div>
     </div>
@@ -291,7 +309,7 @@
   </section>
 
   <!-- =====================================================================
-       TELA 5: RELATÓRIO BIOMECÂNICO PÓS-SESSÃO
+       TELA 5: RELATÓRIO BIOMECÂNICO PÓS-SESSÃO + BOTÃO DE DESEMPENHO TÉCNICO
        ===================================================================== -->
   <section id="screen-report" class="app-screen hidden h-[100dvh] flex-col justify-between p-4 sm:p-6 overflow-y-auto">
     <div class="flex items-center justify-between gap-2">
@@ -300,6 +318,11 @@
         <h2 class="text-lg sm:text-2xl font-black text-white">Indicadores Biomecânicos e Visomotores</h2>
       </div>
       <div class="flex items-center gap-2">
+        <button id="btnOpenPerfReport" type="button" title="Registro Técnico de FPS e Câmera"
+          class="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-xs font-extrabold text-amber-300 flex items-center gap-1 cursor-pointer">
+          <span>📊</span>
+          <span>Desempenho</span>
+        </button>
         <button id="btnReportHistory" type="button" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer">
           Histórico
         </button>
@@ -324,7 +347,7 @@
           <div id="statSymmetry" class="text-2xl font-black text-sky-400 mt-1">--</div>
         </div>
         <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
-          <div class="text-[10px] font-extrabold uppercase text-slate-400">Linha Média</div>
+          <div id="statExtraLabel" class="text-[10px] font-extrabold uppercase text-slate-400">Linha Média</div>
           <div id="statMidline" class="text-2xl font-black text-amber-400 mt-1">0</div>
         </div>
       </div>
@@ -361,6 +384,32 @@
       </div>
     </div>
   </section>
+
+  <!-- =====================================================================
+       MODAL TEMPORÁRIO: REGISTRO TÉCNICO DE DESEMPENHO DA SESSÃO
+       ===================================================================== -->
+  <div id="perfModal" class="hidden fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-lg w-full bg-slate-900 border border-amber-500/40 rounded-3xl p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div>
+          <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-400">Diagnóstico de Engenharia (Temporário)</span>
+          <h3 class="text-base font-black text-white">Desempenho da Sessão</h3>
+        </div>
+        <button id="btnClosePerfModal" type="button" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold text-white cursor-pointer">
+          Fechar
+        </button>
+      </div>
+
+      <div id="perfDetailsContainer" class="space-y-2.5 text-xs"></div>
+
+      <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+        <span class="text-[11px] text-slate-400">Use o log abaixo para análise de FPS e câmera</span>
+        <button id="btnCopyPerfLog" type="button" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black cursor-pointer">
+          Copiar Log Técnico
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- =====================================================================
        MODAL DE AJUSTES TÉCNICOS E ABA "SOBRE O THERAPLAY"
@@ -422,12 +471,12 @@
         </div>
       </div>
 
-      <!-- ABA 2: SOBRE O THERAPLAY (VERSÃO E INFORMAÇÕES TÉCNICAS) -->
+      <!-- ABA 2: SOBRE O THERAPLAY -->
       <div id="panelSettingsAbout" class="hidden space-y-3 text-xs">
         <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between">
           <div>
             <div class="font-black text-white text-sm">TheraPlay</div>
-            <div class="text-[11px] text-slate-400 mt-0.5">Versão 2.2 • Arquitetura MVC Modular</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Versão 2.3 • Arquitetura MVC Modular</div>
           </div>
           <span id="scriptStatusBadge" class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-950/90 text-rose-300 border border-rose-400/40">
             Carregando
