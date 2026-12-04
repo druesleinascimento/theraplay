@@ -7,7 +7,6 @@
   const videoEl = document.getElementById('cameraVideo');
   const inputPatientEl = document.getElementById('inputPatient');
 
-  // Canvas offscreen em 384x216 para manter nitidez nos cotovelos/punhos sem pesar no vídeo HD
   const aiInputCanvas = document.createElement('canvas');
   aiInputCanvas.width = 384;
   aiInputCanvas.height = 216;
@@ -379,7 +378,7 @@
   });
 
   // =========================================================================
-  // HARDWARE, CÂMERA HD E MEDIAPIPE POSE FULL (PRECISÃO ARTICULAR)
+  // HARDWARE, CÂMERA HD E MEDIAPIPE POSE FULL
   // =========================================================================
   function stopCameraStreamSafe() {
     const release = () => {
@@ -540,7 +539,7 @@
 
       Model.state.perf.actualCameraRes = `${videoEl.videoWidth}×${videoEl.videoHeight}`;
 
-      View.updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Preparando trava 90°/90° de membros superiores...', 82);
+      View.updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Preparando bloqueio postural em 5 etapas...', 82);
       await ensureMediaPipeReady();
       if (cancelRequested) {
         isStartingArena = false;
@@ -548,7 +547,7 @@
         return;
       }
 
-      View.updateLoadingUi('Sensor Pronto!', 'Iniciando guia de posicionamento...', 100);
+      View.updateLoadingUi('Sensor Pronto!', 'Iniciando bloqueio postural por etapas...', 100);
       setTimeout(() => {
         isStartingArena = false;
         View.setLoadingVisible(false);
@@ -565,24 +564,24 @@
   }
 
   // =========================================================================
-  // FASE 1: CALIBRAÇÃO POSTURAL GUIADA (90°/90° + CABEÇA + ESTERNO + UMBIGO)
+  // FASE 1: BLOQUEIO SEQUENCIAL EM 5 ETAPAS (1.NARIZ -> 2.ESTERNO -> 3.OMBROS -> 4.COTOVELOS -> 5.MÃOS)
   // =========================================================================
   function beginCalibrationPhase() {
     const st = Model.state;
     st.phase = 'calibrating';
     st.smoothedLandmarks = null;
+    st.calibStepIndex = 1;
     st.calibHoldStart = 0;
+    st.calibAnchor = null;
     st.calibStatus = {
-      head: false,
-      sternum: false,
-      navel: false,
-      rElbow: false,
-      lElbow: false,
-      rHand: false,
-      lHand: false,
-      arms90: false,
+      cervical: false,
+      thoracic: false,
+      shoulders: false,
+      elbows: false,
+      hands: false,
+      currentStepOk: false,
       allRequiredOk: false,
-      hint: ''
+      hint: Model.CALIB_STEPS[0].instruction
     };
     st.baseline.calibrated = false;
 
@@ -590,7 +589,7 @@
     updateFullscreenDockUi();
     View.setArenaHudMode('calibrating');
     View.renderCalibrationBadges(Model);
-    View.updateCalibrationProgress(0, 'Posicione cabeça, esterno, umbigo, cotovelos e mãos ao alto (90°)...', false);
+    View.updateCalibrationProgress(0, Model.CALIB_STEPS[0].instruction, false);
 
     requestAnimationFrame(() => {
       View.resizeCanvas(Model, videoEl);
@@ -602,7 +601,7 @@
   }
 
   // =========================================================================
-  // FASE 2: JOGO COM TRAVA DE EXTREMIDADE
+  // FASE 2: JOGO COM MONITORAMENTO POSTURAL CONTÍNUO
   // =========================================================================
   function unlockAndStartGameplay() {
     const st = Model.state;
@@ -730,45 +729,53 @@
     const personDetected = !!(landmarks && landmarks.length > 0 && (now - st.lastAiUpdateTime < 1500));
 
     if (st.phase === 'calibrating') {
-      const prev = { ...st.calibStatus };
-      const curr = personDetected
-        ? Model.evaluatePosturalLock(landmarks)
-        : Model.evaluatePosturalLock(null);
-
-      if (
-        prev.head !== curr.head ||
-        prev.sternum !== curr.sternum ||
-        prev.navel !== curr.navel ||
-        prev.rElbow !== curr.rElbow ||
-        prev.lElbow !== curr.lElbow ||
-        prev.rHand !== curr.rHand ||
-        prev.lHand !== curr.lHand
-      ) {
-        View.renderCalibrationBadges(Model);
-      }
-
+      const evalRes = Model.evaluateSequentialCalibration(personDetected ? landmarks : null);
       View.renderArenaFrame(Model, videoEl, personDetected, null);
 
-      if (curr.allRequiredOk) {
-        if (st.calibHoldStart === 0) st.calibHoldStart = now;
+      const basePct = (st.calibStepIndex - 1) * 20;
+
+      if (evalRes.stepOk && evalRes.anchorPt) {
+        if (!st.calibAnchor) {
+          st.calibAnchor = { ...evalRes.anchorPt };
+          st.calibHoldStart = now;
+        } else {
+          const drift1 = Math.hypot(evalRes.anchorPt.x1 - st.calibAnchor.x1, evalRes.anchorPt.y1 - st.calibAnchor.y1);
+          const drift2 = Math.hypot(evalRes.anchorPt.x2 - st.calibAnchor.x2, evalRes.anchorPt.y2 - st.calibAnchor.y2);
+          if (drift1 > 18 || drift2 > 18) {
+            st.calibAnchor = { ...evalRes.anchorPt };
+            st.calibHoldStart = now;
+          }
+        }
+
         const heldMs = now - st.calibHoldStart;
-        const pct = Math.min(100, Math.round((heldMs / st.calibHoldRequiredMs) * 100));
-        View.updateCalibrationProgress(pct, `Posição 90°/90° alinhada! Travando referência (${pct}%)...`, true);
+        const stepRatio = Math.min(1, heldMs / st.calibHoldRequiredMs);
+        const totalPct = Math.min(100, Math.round(basePct + stepRatio * 20));
+        View.updateCalibrationProgress(totalPct, evalRes.hint, true);
 
         if (heldMs >= st.calibHoldRequiredMs) {
-          const dim = View.getCanvasDimensions();
-          Model.capturePosturalBaseline('Automática (Cabeça, Esterno, Umbigo e MMSS 90°/90°)', dim.w, dim.h);
-          unlockAndStartGameplay();
-          renderFrameId = requestAnimationFrame(renderLoop);
-          return;
+          const allFinished = Model.commitCurrentCalibrationStep(landmarks);
+          View.playTone(st.audioEnabled, allFinished ? [523.25, 659.25, 880] : [587.33], 'sine', 0.06, 0.14);
+          View.renderCalibrationBadges(Model);
+
+          if (allFinished) {
+            unlockAndStartGameplay();
+            renderFrameId = requestAnimationFrame(renderLoop);
+            return;
+          }
         }
       } else {
         st.calibHoldStart = 0;
-        View.updateCalibrationProgress(0, curr.hint || 'Alinhe cabeça, esterno, umbigo, cotovelos e mãos ao alto (90°).', false);
+        st.calibAnchor = null;
+        View.updateCalibrationProgress(basePct, evalRes.hint, false);
       }
 
       renderFrameId = requestAnimationFrame(renderLoop);
       return;
+    }
+
+    // Monitoramento postural contínuo durante o jogo terapêutico
+    if (personDetected) {
+      Model.evaluateLivePosturalCompensations(landmarks);
     }
 
     let actionHandledThisFrame = false;
