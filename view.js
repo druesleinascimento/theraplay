@@ -4,7 +4,6 @@ window.TheraView = (function () {
   let ctx = null;
   if (canvasEl) {
     try {
-      // alpha: false sem desynchronized evita flashes/tearing de buffer frontal no Android
       ctx = canvasEl.getContext('2d', { alpha: false }) || canvasEl.getContext('2d');
     } catch (e) {
       ctx = canvasEl.getContext('2d');
@@ -144,22 +143,29 @@ window.TheraView = (function () {
     }
   }
 
+  // Renderiza os 5 passos sequenciais no HUD de calibração
   function renderCalibrationBadges(model) {
     const container = document.getElementById('calibBadgesRow');
+    const titleEl = document.getElementById('calibSessionTitle');
     const st = model.state.calibStatus;
-    const items = [
-      { ok: st.head, label: 'Cabeça' },
-      { ok: st.sternum, label: 'Esterno' },
-      { ok: st.navel, label: 'Umbigo' },
-      { ok: st.rElbow && st.lElbow, label: 'Cotovelos (90°)' },
-      { ok: st.rHand && st.lHand, label: 'Mãos (90°)' }
-    ];
+    const activeIdx = model.state.calibStepIndex;
 
-    container.innerHTML = items.map(it => {
-      const cls = it.ok
-        ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
-        : 'bg-rose-500/20 border-rose-500/60 text-rose-200';
-      return `<span class="px-2 py-0.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 ${cls}"><span>${it.ok ? '✓' : '✕'}</span><span>${it.label}</span></span>`;
+    const currentMeta = model.CALIB_STEPS[activeIdx - 1];
+    if (titleEl && currentMeta) {
+      titleEl.textContent = currentMeta.title;
+    }
+
+    container.innerHTML = model.CALIB_STEPS.map(step => {
+      const isDone = Boolean(st[step.key]);
+      const isCurrent = step.index === activeIdx && !isDone;
+
+      if (isDone) {
+        return `<span class="px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold bg-emerald-500/25 border-emerald-400 text-emerald-200 flex items-center gap-1"><span>✓</span><span>${step.shortLabel}</span></span>`;
+      }
+      if (isCurrent) {
+        return `<span class="px-2.5 py-0.5 rounded-lg border text-[11px] font-black bg-amber-500/25 border-amber-400 text-amber-200 flex items-center gap-1 animate-pulse"><span>●</span><span>${step.shortLabel}</span></span>`;
+      }
+      return `<span class="px-2 py-0.5 rounded-lg border text-[11px] font-semibold bg-slate-900/80 border-slate-700 text-slate-400 flex items-center gap-1"><span>○</span><span>${step.shortLabel}</span></span>`;
     }).join('');
   }
 
@@ -233,81 +239,169 @@ window.TheraView = (function () {
   }
 
   // =========================================================================
-  // DESENHO DOS GUIAS 90°/90° (CABEÇA, ESTERNO, UMBIGO, COTOVELOS E MÃOS)
+  // SILHUETA ANATÔMICA DE REFERÊNCIA + MARCADORES POR ETAPA
   // =========================================================================
-  function drawGuideZone(x, y, r, title, subtitle, color, isSatisfied) {
+  function drawGuideZone(x, y, r, title, subtitle, isActive, isDone) {
     ctx.save();
-    ctx.setLineDash([7, 5]);
+    const strokeColor = isDone ? '#4ade80' : (isActive ? '#facc15' : 'rgba(148, 163, 184, 0.55)');
+    ctx.setLineDash(isDone ? [] : [6, 4]);
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = isSatisfied ? 'rgba(34, 197, 94, 0.25)' : 'rgba(15, 23, 42, 0.62)';
+    ctx.fillStyle = isDone
+      ? 'rgba(34, 197, 94, 0.30)'
+      : (isActive ? 'rgba(250, 204, 21, 0.22)' : 'rgba(15, 23, 42, 0.45)');
     ctx.fill();
-    ctx.lineWidth = 2.6;
-    ctx.strokeStyle = isSatisfied ? '#4ade80' : color;
+    ctx.lineWidth = isActive ? 3.2 : 2.2;
+    ctx.strokeStyle = strokeColor;
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.fillStyle = isSatisfied ? '#bbf7d0' : '#ffffff';
-    ctx.font = '900 10.5px system-ui, sans-serif';
+    ctx.fillStyle = isDone ? '#bbf7d0' : (isActive ? '#fef08a' : '#cbd5e1');
+    ctx.font = '900 10px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(title, x, y - 2);
 
-    ctx.fillStyle = isSatisfied ? '#4ade80' : color;
-    ctx.font = 'bold 9px system-ui, sans-serif';
-    ctx.fillText(isSatisfied ? 'OK ✓' : subtitle, x, y + 10);
+    ctx.fillStyle = isDone ? '#4ade80' : (isActive ? '#fde047' : '#94a3b8');
+    ctx.font = 'bold 8.5px system-ui, sans-serif';
+    ctx.fillText(isDone ? 'TRAVADO ✓' : subtitle, x, y + 9);
     ctx.restore();
   }
 
-  function drawCalibrationGuides(model, w, h) {
+  function drawReferenceSilhouette(model, w, h) {
     const st = model.state.calibStatus;
+    const step = model.state.calibStepIndex;
 
-    const centerX = model.toScreenX(0.5);
-    const rShoulderX = model.toScreenX(0.37);
-    const lShoulderX = model.toScreenX(0.63);
-    const rElbowX = model.toScreenX(0.21);
-    const lElbowX = model.toScreenX(0.79);
+    const cx = model.toScreenX(0.5);
+    const rShX = model.toScreenX(0.37);
+    const lShX = model.toScreenX(0.63);
+    const rElX = model.toScreenX(0.18);
+    const lElX = model.toScreenX(0.82);
 
-    const headY = h * 0.25;
-    const sternumY = h * 0.45;
-    const navelY = h * 0.69;
-    const elbow90Y = h * 0.45;
-    const hand90Y = h * 0.25;
+    const headTopY = h * 0.24;
+    const noseY = h * 0.37;
+    const neckY = h * 0.45;
+    const shoulderY = h * 0.50;
+    const sternumY = h * 0.57;
+    const elbowY = h * 0.60; // Cotovelos ligeiramente abaixo da linha dos ombros
+    const wristY = h * 0.32;
+    const handY = h * 0.25;
 
-    // Eixo vertical central: Cabeça -> Esterno -> Umbigo
+    const headRx = Math.abs(lShX - rShX) * 0.31;
+    const headRy = h * 0.11;
+
     ctx.save();
-    ctx.setLineDash([6, 6]);
-    ctx.strokeStyle = (st.head && st.sternum && st.navel) ? 'rgba(74, 222, 128, 0.85)' : 'rgba(253, 224, 71, 0.55)';
-    ctx.lineWidth = 2.5;
+
+    // 1. Contorno translúcido da silhueta completa (cabeça, tronco e membros superiores em 90°)
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Cabeça e pescoço (Etapa 1)
     ctx.beginPath();
-    ctx.moveTo(centerX, headY);
-    ctx.lineTo(centerX, navelY);
+    ctx.ellipse(cx, noseY - h * 0.01, headRx, headRy, 0, 0, Math.PI * 2);
+    ctx.fillStyle = st.cervical ? 'rgba(34, 197, 94, 0.14)' : (step === 1 ? 'rgba(250, 204, 21, 0.16)' : 'rgba(148, 163, 184, 0.08)');
+    ctx.fill();
+    ctx.lineWidth = step === 1 ? 3 : 2;
+    ctx.strokeStyle = st.cervical ? '#4ade80' : (step === 1 ? '#facc15' : 'rgba(203, 213, 225, 0.45)');
     ctx.stroke();
 
-    // Silhueta guia 90°/90°: Ombro -> Cotovelo (90°) -> Mão (90°)
-    ctx.strokeStyle = st.arms90 ? 'rgba(74, 222, 128, 0.85)' : 'rgba(148, 163, 184, 0.65)';
-    ctx.lineWidth = 3;
+    // Tronco / Tórax (Etapa 2 e 3)
+    const torsoHighlight = st.thoracic && st.shoulders;
+    const torsoActive = step === 2 || step === 3;
     ctx.beginPath();
-    ctx.moveTo(rShoulderX, elbow90Y);
-    ctx.lineTo(rElbowX, elbow90Y);
-    ctx.lineTo(rElbowX, hand90Y);
-    ctx.moveTo(lShoulderX, elbow90Y);
-    ctx.lineTo(lElbowX, elbow90Y);
-    ctx.lineTo(lElbowX, hand90Y);
+    ctx.moveTo(cx - headRx * 0.45, neckY);
+    ctx.lineTo(rShX, shoulderY);
+    ctx.lineTo(rShX + (cx - rShX) * 0.18, h * 0.88);
+    ctx.lineTo(lShX - (lShX - cx) * 0.18, h * 0.88);
+    ctx.lineTo(lShX, shoulderY);
+    ctx.lineTo(cx + headRx * 0.45, neckY);
+    ctx.closePath();
+    ctx.fillStyle = torsoHighlight ? 'rgba(34, 197, 94, 0.12)' : (torsoActive ? 'rgba(250, 204, 21, 0.12)' : 'rgba(148, 163, 184, 0.07)');
+    ctx.fill();
+    ctx.lineWidth = torsoActive ? 2.8 : 2;
+    ctx.strokeStyle = torsoHighlight ? '#4ade80' : (torsoActive ? '#facc15' : 'rgba(203, 213, 225, 0.42)');
     ctx.stroke();
+
+    // Braços e Antebraços em 90° (Etapa 4 e 5)
+    const armsHighlight = st.elbows && st.hands;
+    const armsActive = step === 4 || step === 5;
+    ctx.beginPath();
+    // Braço Direito -> Cotovelo -> Mão
+    ctx.moveTo(rShX, shoulderY);
+    ctx.lineTo(rElX, elbowY);
+    ctx.lineTo(rElX, wristY);
+    // Braço Esquerdo -> Cotovelo -> Mão
+    ctx.moveTo(lShX, shoulderY);
+    ctx.lineTo(lElX, elbowY);
+    ctx.lineTo(lElX, wristY);
+    ctx.lineWidth = Math.max(14, headRx * 0.55);
+    ctx.strokeStyle = armsHighlight ? 'rgba(34, 197, 94, 0.18)' : (armsActive ? 'rgba(250, 204, 21, 0.16)' : 'rgba(148, 163, 184, 0.10)');
+    ctx.stroke();
+
+    ctx.lineWidth = armsActive ? 2.8 : 1.8;
+    ctx.strokeStyle = armsHighlight ? '#4ade80' : (armsActive ? '#facc15' : 'rgba(203, 213, 225, 0.42)');
+    ctx.stroke();
+
+    // Palmas das mãos abertas no topo (Etapa 5)
+    [rElX, lElX].forEach(hx => {
+      ctx.beginPath();
+      ctx.ellipse(hx, handY, headRx * 0.34, headRy * 0.48, 0, 0, Math.PI * 2);
+      ctx.fillStyle = st.hands ? 'rgba(34, 197, 94, 0.25)' : (step === 5 ? 'rgba(250, 204, 21, 0.24)' : 'rgba(148, 163, 184, 0.12)');
+      ctx.fill();
+      ctx.strokeStyle = st.hands ? '#4ade80' : (step === 5 ? '#facc15' : 'rgba(203, 213, 225, 0.45)');
+      ctx.stroke();
+    });
+
+    // Linha do Eixo Axial (Nariz <-> Esterno)
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = (step === 1 || step === 2) ? 3.2 : 2.2;
+    ctx.strokeStyle = (st.cervical && st.thoracic) ? '#4ade80' : ((step === 1 || step === 2) ? '#facc15' : 'rgba(148, 163, 184, 0.5)');
+    ctx.beginPath();
+    ctx.moveTo(cx, headTopY);
+    ctx.lineTo(cx, sternumY + 24);
+    ctx.stroke();
+    ctx.setLineDash([]);
     ctx.restore();
 
-    // Marcadores centrais
-    drawGuideZone(centerX, headY, 30, 'CABEÇA', 'Enquadre', '#fde047', st.head);
-    drawGuideZone(centerX, sternumY, 34, 'ESTERNO', 'Meio peito', '#fb923c', st.sternum);
-    drawGuideZone(centerX, navelY, 34, 'UMBIGO', 'Barriga', '#f472b6', st.navel);
+    // Zonas de bloqueio numeradas (1 a 5)
+    drawGuideZone(cx, noseY, 26, '1. NARIZ', 'Cervical', step === 1, st.cervical);
+    drawGuideZone(cx, sternumY, 30, '2. ESTERNO', 'Torácica', step === 2, st.thoracic);
 
-    // Marcadores explícitos de Cotovelos (90° na altura dos ombros)
-    drawGuideZone(rElbowX, elbow90Y, 34, 'COTOVELO D', '90° ombro', '#a3e635', st.rElbow);
-    drawGuideZone(lElbowX, elbow90Y, 34, 'COTOVELO E', '90° ombro', '#22d3ee', st.lElbow);
+    drawGuideZone(rShX, shoulderY, 24, '3. OMBRO D', 'Nivelado', step === 3, st.shoulders);
+    drawGuideZone(lShX, shoulderY, 24, '3. OMBRO E', 'Nivelado', step === 3, st.shoulders);
 
-    // Marcadores explícitos de Mãos (90° ao alto)
-    drawGuideZone(rElbowX, hand90Y, 35, 'MÃO DIR.', 'Ao alto', '#4ade80', st.rHand);
-    drawGuideZone(lElbowX, hand90Y, 35, 'MÃO ESQ.', 'Ao alto', '#38bdf8', st.lHand);
+    drawGuideZone(rElX, elbowY, 30, '4. COTOVELO D', '90°', step === 4, st.elbows);
+    drawGuideZone(lElX, elbowY, 30, '4. COTOVELO E', '90°', step === 4, st.elbows);
+
+    drawGuideZone(rElX, handY, 32, '5. MÃO DIR.', 'Vertical', step === 5, st.hands);
+    drawGuideZone(lElX, handY, 32, '5. MÃO ESQ.', 'Vertical', step === 5, st.hands);
+
+    // Desenha os pinos já travados das etapas concluídas
+    const b = model.state.baseline;
+    ctx.save();
+    ctx.fillStyle = '#22c55e';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    if (st.cervical) {
+      ctx.beginPath(); ctx.arc(b.noseX, b.noseY, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    if (st.thoracic) {
+      ctx.beginPath(); ctx.arc(b.sternumX, b.sternumY, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(b.noseX, b.noseY); ctx.lineTo(b.sternumX, b.sternumY);
+      ctx.strokeStyle = '#4ade80'; ctx.lineWidth = 3.5; ctx.stroke();
+    }
+    if (st.shoulders) {
+      [ [b.rShoulderX, b.rShoulderY], [b.lShoulderX, b.lShoulderY] ].forEach(([sx, sy]) => {
+        ctx.beginPath(); ctx.arc(sx, sy, 7, 0, Math.PI * 2); ctx.fillStyle = '#22c55e'; ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+      });
+    }
+    if (st.elbows) {
+      [ [b.rElbowX, b.rElbowY], [b.lElbowX, b.lElbowY] ].forEach(([ex, ey]) => {
+        ctx.beginPath(); ctx.arc(ex, ey, 7, 0, Math.PI * 2); ctx.fillStyle = '#22c55e'; ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+      });
+    }
+    ctx.restore();
   }
 
   function drawSkeleton(model, landmarks, isCalibration) {
@@ -315,8 +409,9 @@ window.TheraView = (function () {
     const st = model.state;
     const conns = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16]];
 
+    // Cadeia articular dos membros superiores
     ctx.strokeStyle = isCalibration
-      ? (st.calibStatus.allRequiredOk ? 'rgba(74, 222, 128, 0.92)' : 'rgba(251, 191, 36, 0.85)')
+      ? (st.calibStatus.currentStepOk ? 'rgba(74, 222, 128, 0.92)' : 'rgba(251, 191, 36, 0.85)')
       : (st.projectorMode ? 'rgba(163, 230, 53, 0.85)' : 'rgba(134, 239, 172, 0.65)');
     ctx.lineWidth = (isCalibration || st.projectorMode) ? 4 : 2.8;
 
@@ -330,42 +425,64 @@ window.TheraView = (function () {
       }
     });
 
-    // Eixo anatômico superior: Cabeça -> Linha do Esterno -> Umbigo / Barriga
-    const upperPts = model.getUpperAnatomicalPoints(landmarks);
-    if (upperPts && upperPts.sternum && upperPts.navel) {
+    // Eixo Axial ao vivo: Nariz <-> Esterno
+    const axial = model.getAxialSkeletonPoints(landmarks);
+    if (axial && axial.nose && axial.sternum) {
+      const axialOk = !st.livePostureWarning;
       ctx.save();
-      ctx.strokeStyle = isCalibration ? '#38bdf8' : 'rgba(56, 189, 248, 0.65)';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = axialOk ? '#38bdf8' : '#fb7185';
+      ctx.lineWidth = isCalibration ? 4.5 : 3.5;
       ctx.beginPath();
-      if (upperPts.head) {
-        ctx.moveTo(upperPts.head.x, upperPts.head.y);
-        ctx.lineTo(upperPts.sternum.x, upperPts.sternum.y);
-      } else {
-        ctx.moveTo(upperPts.sternum.x, upperPts.sternum.y);
-      }
-      ctx.lineTo(upperPts.navel.x, upperPts.navel.y);
+      ctx.moveTo(axial.nose.x, axial.nose.y);
+      ctx.lineTo(axial.sternum.x, axial.sternum.y);
       ctx.stroke();
 
-      [upperPts.head, upperPts.sternum, upperPts.navel].forEach(pt => {
-        if (!pt) return;
+      ctx.beginPath();
+      ctx.arc(axial.nose.x, axial.nose.y, isCalibration ? 7.5 : 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = axialOk ? '#fde047' : '#f43f5e';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(axial.sternum.x, axial.sternum.y, isCalibration ? 8.5 : 6, 0, Math.PI * 2);
+      ctx.fillStyle = axialOk ? '#0ea5e9' : '#f43f5e';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Durante o jogo, exibe os pinos-âncora travados (Nariz, Esterno, Ombros) para comparação visual
+    if (!isCalibration && st.baseline.calibrated) {
+      const b = st.baseline;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.50)';
+      ctx.lineWidth = 1.6;
+      [
+        [b.noseX, b.noseY, 7],
+        [b.sternumX, b.sternumY, 9],
+        [b.rShoulderX, b.rShoulderY, 6],
+        [b.lShoulderX, b.lShoulderY, 6]
+      ].forEach(([px, py, sz]) => {
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, isCalibration ? 8 : 5.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#0ea5e9';
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#ffffff';
+        ctx.moveTo(px - sz, py);
+        ctx.lineTo(px + sz, py);
+        ctx.moveTo(px, py - sz);
+        ctx.lineTo(px, py + sz);
         ctx.stroke();
       });
       ctx.restore();
     }
 
-    // Marcadores articulares dos Ombros (11,12) e Cotovelos (13,14) sempre visíveis
     [11, 12, 13, 14].forEach(idx => {
       const lm = landmarks[idx];
-      if (lm && lm.visibility > 0.42) {
+      if (lm && lm.visibility > 0.45) {
         const isElbow = (idx === 13 || idx === 14);
         ctx.beginPath();
-        ctx.arc(model.toScreenX(lm.x), model.toScreenY(lm.y), isCalibration ? 8.5 : (isElbow ? 6.5 : 5), 0, Math.PI * 2);
+        ctx.arc(model.toScreenX(lm.x), model.toScreenY(lm.y), isCalibration ? 8 : (isElbow ? 6 : 5), 0, Math.PI * 2);
         ctx.fillStyle = isElbow ? '#facc15' : '#34d399';
         ctx.fill();
         ctx.lineWidth = 2;
@@ -374,16 +491,15 @@ window.TheraView = (function () {
       }
     });
 
-    // Na calibração, destaca também punhos/mãos (15, 16)
     if (isCalibration) {
       [15, 16].forEach(idx => {
         const lm = landmarks[idx];
-        if (lm && lm.visibility > 0.42) {
+        if (lm && lm.visibility > 0.45) {
           ctx.beginPath();
-          ctx.arc(model.toScreenX(lm.x), model.toScreenY(lm.y), 9, 0, Math.PI * 2);
-          ctx.fillStyle = model.isPointVisible(landmarks, idx) ? '#22c55e' : '#f43f5e';
+          ctx.arc(model.toScreenX(lm.x), model.toScreenY(lm.y), 8.5, 0, Math.PI * 2);
+          ctx.fillStyle = st.calibStatus.hands ? '#22c55e' : '#38bdf8';
           ctx.fill();
-          ctx.lineWidth = 2.5;
+          ctx.lineWidth = 2;
           ctx.strokeStyle = '#ffffff';
           ctx.stroke();
         }
@@ -419,14 +535,7 @@ window.TheraView = (function () {
     const landmarks = st.smoothedLandmarks;
 
     if (st.phase === 'calibrating') {
-      ctx.save();
-      ctx.setLineDash([12, 8]);
-      ctx.strokeStyle = st.calibStatus.allRequiredOk ? '#4ade80' : 'rgba(250, 204, 21, 0.6)';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(w * 0.11, h * 0.14, w * 0.78, h * 0.78);
-      ctx.restore();
-
-      drawCalibrationGuides(model, w, h);
+      drawReferenceSilhouette(model, w, h);
       if (personDetected) drawSkeleton(model, landmarks, true);
       return;
     }
@@ -534,6 +643,25 @@ window.TheraView = (function () {
       ctx.font = '900 15px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`⚠ ${st.wrongLimbBanner.text}`, w / 2, boxY + 27);
+      ctx.restore();
+    } else if (st.livePostureWarning) {
+      const boxW = Math.min(w - 32, 430);
+      const boxX = (w - boxW) / 2;
+      const boxY = h - 66;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(146, 64, 14, 0.92)';
+      ctx.strokeStyle = '#fcd34d';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, boxW, 38, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#fef3c7';
+      ctx.font = '800 13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`⚠ ${st.livePostureWarning}`, w / 2, boxY + 24);
       ctx.restore();
     }
 
