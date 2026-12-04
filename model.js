@@ -2,7 +2,7 @@ window.TheraModel = (function () {
   const SESSION_CONFIGS = {
     upper_body: {
       badge: 'Cintura pra Cima (Membros Superiores)',
-      calibTitle: 'Trava Postural: Membros Superiores (90°/90°)',
+      calibTitle: 'Bloqueio Sequencial em 5 Etapas (Axial + MMSS)',
       focusOptions: [
         {
           value: 'midline',
@@ -53,6 +53,44 @@ window.TheraModel = (function () {
     }
   };
 
+  const CALIB_STEPS = [
+    {
+      index: 1,
+      key: 'cervical',
+      shortLabel: '1. Nariz',
+      title: 'Etapa 1/5 • Trava Cervical (Nariz)',
+      instruction: 'Centralize a cabeça na silhueta e mantenha o nariz alinhado sem inclinar o pescoço.'
+    },
+    {
+      index: 2,
+      key: 'thoracic',
+      shortLabel: '2. Esterno',
+      title: 'Etapa 2/5 • Trava Torácica (Esterno)',
+      instruction: 'Mantenha o tronco ereto alinhando o centro do peito (esterno) na vertical abaixo do nariz.'
+    },
+    {
+      index: 3,
+      key: 'shoulders',
+      shortLabel: '3. Ombros',
+      title: 'Etapa 3/5 • Trava nos Ombros',
+      instruction: 'Posicione e nivele os dois ombros na linha da silhueta sem elevar os trapézios.'
+    },
+    {
+      index: 4,
+      key: 'elbows',
+      shortLabel: '4. Cotovelos',
+      title: 'Etapa 4/5 • Trava nos Cotovelos (90°)',
+      instruction: 'Posicione os cotovelos nos círculos abaixo da linha dos ombros formando ângulo de 90°.'
+    },
+    {
+      index: 5,
+      key: 'hands',
+      shortLabel: '5. Mãos',
+      title: 'Etapa 5/5 • Trava nas Mãos',
+      instruction: 'Eleve as duas mãos abertas na vertical acima dos cotovelos para concluir o bloqueio.'
+    }
+  ];
+
   const state = {
     durationSec: 60,
     segmentMode: 'upper_body',
@@ -68,33 +106,47 @@ window.TheraModel = (function () {
     phase: 'idle',
     remainingSec: 60,
 
+    calibStepIndex: 1,
     calibHoldStart: 0,
-    calibHoldRequiredMs: 1500,
+    calibHoldRequiredMs: 850,
+    calibAnchor: null,
     calibStatus: {
-      head: false,
-      sternum: false,
-      navel: false,
-      rElbow: false,
-      lElbow: false,
-      rHand: false,
-      lHand: false,
-      arms90: false,
+      cervical: false,
+      thoracic: false,
+      shoulders: false,
+      elbows: false,
+      hands: false,
+      currentStepOk: false,
       allRequiredOk: false,
       hint: ''
     },
+
     baseline: {
       calibrated: false,
-      method: 'Automática',
-      shoulderCenterX: 0,
-      shoulderCenterY: 0,
+      method: 'Bloqueio Sequencial (5 Etapas)',
+      noseX: 0,
+      noseY: 0,
+      headRollDeg: 0,
       sternumX: 0,
       sternumY: 0,
-      navelX: 0,
-      navelY: 0,
+      axialDistPx: 0,
+      rShoulderX: 0,
+      rShoulderY: 0,
+      lShoulderX: 0,
+      lShoulderY: 0,
+      shoulderCenterX: 0,
+      shoulderCenterY: 0,
       shoulderWidthPx: 0,
-      hipCenterX: 0,
-      hipCenterY: 0,
-      kneeCenterY: 0
+      rElbowX: 0,
+      rElbowY: 0,
+      lElbowX: 0,
+      lElbowY: 0,
+      rElbowAngleDeg: 90,
+      lElbowAngleDeg: 90,
+      rWristX: 0,
+      rWristY: 0,
+      lWristX: 0,
+      lWristY: 0
     },
 
     score: 0,
@@ -109,6 +161,17 @@ window.TheraModel = (function () {
 
     lastWrongWarnTime: 0,
     wrongLimbBanner: null,
+
+    livePostureWarning: '',
+    postureAlertCooldowns: {
+      head: 0,
+      trunkLat: 0,
+      trunkAnt: 0,
+      shoulderR: 0,
+      shoulderL: 0,
+      wristR: 0,
+      wristL: 0
+    },
 
     ecoThrottle: false,
     lowFpsStreak: 0,
@@ -140,7 +203,24 @@ window.TheraModel = (function () {
       hitsLower: 0,
       midlineCrossings: 0,
       wrongLimbAttempts: 0,
-      zones: { supEsq: 0, supDir: 0, infEsq: 0, infDir: 0 }
+      zones: { supEsq: 0, supDir: 0, infEsq: 0, infDir: 0 },
+      posture: {
+        headTiltEpisodes: 0,
+        headMaxTiltDeg: 0,
+        headTiltSamples: [],
+        trunkLateralEpisodes: 0,
+        trunkMaxLateralDeg: 0,
+        trunkAnteriorEpisodes: 0,
+        trunkMaxAnteriorPct: 0,
+        shoulderElevRightEpisodes: 0,
+        shoulderElevLeftEpisodes: 0,
+        shoulderMaxElevPct: 0,
+        elbowReachAnglesRight: [],
+        elbowReachAnglesLeft: [],
+        wristDevRightEpisodes: 0,
+        wristDevLeftEpisodes: 0,
+        wristMaxDevDeg: 0
+      }
     }
   };
 
@@ -185,187 +265,501 @@ window.TheraModel = (function () {
         const prev = state.smoothedLandmarks[i];
         const curr = raw[i];
         const vis = curr.visibility !== undefined ? curr.visibility : 1;
-        // Só atualiza posição se o ponto tiver confiança mínima; caso contrário mantém e atenua visibilidade
-        if (vis >= 0.35) {
-          const alpha = (i >= 13 && i <= 22) ? 0.58 : 0.45;
+        if (vis >= 0.40) {
+          const alpha = (i >= 13 && i <= 22) ? 0.60 : 0.48;
           prev.x += (curr.x - prev.x) * alpha;
           prev.y += (curr.y - prev.y) * alpha;
-          prev.visibility = prev.visibility * 0.3 + vis * 0.7;
+          prev.visibility = prev.visibility * 0.25 + vis * 0.75;
         } else {
-          prev.visibility = prev.visibility * 0.75;
+          prev.visibility = prev.visibility * 0.70;
         }
       }
     }
     state.lastAiUpdateTime = performance.now();
   }
 
-  function isPointVisible(landmarks, idx, minVis = 0.48) {
+  function isPointVisible(landmarks, idx, minVis = 0.50) {
     const lm = landmarks[idx];
     if (!lm) return false;
     return (lm.visibility === undefined || lm.visibility >= minVis) &&
       lm.x >= 0.02 && lm.x <= 0.98 && lm.y >= 0.02 && lm.y <= 0.98;
   }
 
-  // Pontos anatômicos superiores ancorados na cintura escapular e cabeça (sem saltos de quadril cortado)
-  function getUpperAnatomicalPoints(landmarks) {
+  function computeJointAngleDeg(a, b, c) {
+    const v1x = a.x - b.x;
+    const v1y = a.y - b.y;
+    const v2x = c.x - b.x;
+    const v2y = c.y - b.y;
+    const mag1 = Math.hypot(v1x, v1y);
+    const mag2 = Math.hypot(v2x, v2y);
+    if (mag1 < 1e-5 || mag2 < 1e-5) return 0;
+    const cosTheta = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (mag1 * mag2)));
+    return (Math.acos(cosTheta) * 180) / Math.PI;
+  }
+
+  function computeVectorAngleDeg(v1x, v1y, v2x, v2y) {
+    const mag1 = Math.hypot(v1x, v1y);
+    const mag2 = Math.hypot(v2x, v2y);
+    if (mag1 < 1e-5 || mag2 < 1e-5) return 0;
+    const cosTheta = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (mag1 * mag2)));
+    return (Math.acos(cosTheta) * 180) / Math.PI;
+  }
+
+  // Extrai Nariz (0) e Esterno (centro do tórax logo abaixo da linha biacromial)
+  function getAxialSkeletonPoints(landmarks) {
     if (!landmarks || landmarks.length === 0) return null;
-    const headLm = landmarks[0];
-    const lSh = landmarks[11];
-    const rSh = landmarks[12];
-    const lHip = landmarks[23];
-    const rHip = landmarks[24];
 
-    const hasShoulders = isPointVisible(landmarks, 11, 0.48) && isPointVisible(landmarks, 12, 0.48);
-    const hasReliableHips = isPointVisible(landmarks, 23, 0.68) && isPointVisible(landmarks, 24, 0.68) &&
-      lHip.y <= 0.90 && rHip.y <= 0.90;
+    const noseOk = isPointVisible(landmarks, 0, 0.52);
+    const lShOk = isPointVisible(landmarks, 11, 0.50);
+    const rShOk = isPointVisible(landmarks, 12, 0.50);
 
-    let sternum = null;
-    let navel = null;
-
-    if (hasShoulders) {
-      const shMidX = (lSh.x + rSh.x) / 2;
-      const shMidY = (lSh.y + rSh.y) / 2;
-      const shWidth = Math.max(0.08, Math.abs(lSh.x - rSh.x));
-
-      // Linha do esterno: centro do tórax logo abaixo da fúrcula esternal
-      const sternumNormY = Math.min(0.94, shMidY + shWidth * 0.24);
-      sternum = {
-        x: toScreenX(shMidX),
-        y: toScreenY(sternumNormY),
-        ok: true
-      };
-
-      // Umbigo / Barriga: projeção anatômica estável a partir dos ombros (blenda quadril só se muito nítido)
-      let navNormX = shMidX;
-      let navNormY = shMidY + shWidth * 1.05;
-
-      if (hasReliableHips) {
-        const hipMidX = (lHip.x + rHip.x) / 2;
-        const hipMidY = (lHip.y + rHip.y) / 2;
-        navNormX = shMidX + (hipMidX - shMidX) * 0.72;
-        navNormY = navNormY * 0.5 + (shMidY + (hipMidY - shMidY) * 0.72) * 0.5;
-      }
-
-      navel = {
-        x: toScreenX(navNormX),
-        y: toScreenY(Math.min(0.96, navNormY)),
-        ok: navNormY <= 0.96
-      };
-    }
-
-    const head = isPointVisible(landmarks, 0, 0.48)
-      ? { x: toScreenX(headLm.x), y: toScreenY(headLm.y), ok: true }
+    const nose = noseOk
+      ? {
+          normX: landmarks[0].x,
+          normY: landmarks[0].y,
+          x: toScreenX(landmarks[0].x),
+          y: toScreenY(landmarks[0].y)
+        }
       : null;
 
-    return { head, sternum, navel };
-  }
-
-  // Valida separadamente Cotovelo Dir/Esq (abdução ~90°) e Mão Dir/Esq (elevação ~90° acima do cotovelo)
-  function evaluateArms90Position(landmarks) {
-    const lShOk = isPointVisible(landmarks, 11, 0.48);
-    const rShOk = isPointVisible(landmarks, 12, 0.48);
-    const lElOk = isPointVisible(landmarks, 13, 0.48);
-    const rElOk = isPointVisible(landmarks, 14, 0.48);
-    const lWrOk = isPointVisible(landmarks, 15, 0.48);
-    const rWrOk = isPointVisible(landmarks, 16, 0.48);
-
-    const lSh = landmarks[11], rSh = landmarks[12];
-    const lEl = landmarks[13], rEl = landmarks[14];
-    const lWr = landmarks[15], rWr = landmarks[16];
-
-    const shSpan = (lShOk && rShOk) ? Math.max(0.08, Math.abs(lSh.x - rSh.x)) : 0.22;
-
-    const rElbow = rShOk && rElOk && (Math.abs(rEl.y - rSh.y) <= shSpan * 0.90);
-    const lElbow = lShOk && lElOk && (Math.abs(lEl.y - lSh.y) <= shSpan * 0.90);
-
-    const rHand = rElOk && rWrOk && (rWr.y < rEl.y - shSpan * 0.12);
-    const lHand = lElOk && lWrOk && (lWr.y < lEl.y - shSpan * 0.12);
-
-    let reason = '';
-    if (!rElbow || !lElbow) {
-      reason = 'Alinhe os cotovelos direito e esquerdo na altura dos ombros (90°).';
-    } else if (!rHand || !lHand) {
-      reason = 'Eleve as duas mãos acima dos cotovelos (posição mãos ao alto 90°).';
+    let headRollDeg = 0;
+    if (isPointVisible(landmarks, 2, 0.45) && isPointVisible(landmarks, 5, 0.45)) {
+      const dx = toScreenX(landmarks[2].x) - toScreenX(landmarks[5].x);
+      const dy = toScreenY(landmarks[2].y) - toScreenY(landmarks[5].y);
+      headRollDeg = Math.abs((Math.atan2(dy, Math.abs(dx) || 1) * 180) / Math.PI);
     }
 
-    return {
-      ok: rElbow && lElbow && rHand && lHand,
-      rElbow,
-      lElbow,
-      rHand,
-      lHand,
-      reason
-    };
-  }
+    let sternum = null;
+    let shoulderMid = null;
+    let shSpanNorm = 0;
 
-  function evaluatePosturalLock(landmarks) {
-    if (!landmarks || landmarks.length === 0) {
-      state.calibStatus = {
-        head: false,
-        sternum: false,
-        navel: false,
-        rElbow: false,
-        lElbow: false,
-        rHand: false,
-        lHand: false,
-        arms90: false,
-        allRequiredOk: false,
-        hint: 'Posicione o paciente à frente da câmera seguindo os guias na tela.'
+    if (lShOk && rShOk) {
+      const shMidNormX = (landmarks[11].x + landmarks[12].x) / 2;
+      const shMidNormY = (landmarks[11].y + landmarks[12].y) / 2;
+      shSpanNorm = Math.max(0.08, Math.abs(landmarks[11].x - landmarks[12].x));
+      const sternumNormY = Math.min(0.95, shMidNormY + shSpanNorm * 0.24);
+
+      shoulderMid = {
+        normX: shMidNormX,
+        normY: shMidNormY,
+        x: toScreenX(shMidNormX),
+        y: toScreenY(shMidNormY)
       };
-      return state.calibStatus;
+
+      sternum = {
+        normX: shMidNormX,
+        normY: sternumNormY,
+        x: toScreenX(shMidNormX),
+        y: toScreenY(sternumNormY)
+      };
     }
 
-    const upperPts = getUpperAnatomicalPoints(landmarks);
-    const head = Boolean(upperPts && upperPts.head && upperPts.head.ok);
-    const sternum = Boolean(upperPts && upperPts.sternum && upperPts.sternum.ok);
-    const navel = Boolean(upperPts && upperPts.navel && upperPts.navel.ok);
-    const armsCheck = evaluateArms90Position(landmarks);
-
-    const allRequiredOk = head && sternum && navel && armsCheck.ok;
-
-    let hint = '';
-    if (!head) hint = 'Enquadre a cabeça no marcador superior.';
-    else if (!sternum) hint = 'Alinhe os ombros para detectar a linha do esterno.';
-    else if (!navel) hint = 'Afaste um pouco para enquadrar a região do umbigo/barriga.';
-    else if (!armsCheck.ok) hint = armsCheck.reason;
-
-    state.calibStatus = {
-      head,
-      sternum,
-      navel,
-      rElbow: armsCheck.rElbow,
-      lElbow: armsCheck.lElbow,
-      rHand: armsCheck.rHand,
-      lHand: armsCheck.lHand,
-      arms90: armsCheck.ok,
-      allRequiredOk,
-      hint
-    };
-    return state.calibStatus;
+    return { nose, headRollDeg, sternum, shoulderMid, shSpanNorm };
   }
 
+  // =========================================================================
+  // AVALIAÇÃO SEQUENCIAL EM 5 ETAPAS (1.NARIZ -> 2.ESTERNO -> 3.OMBROS -> 4.COTOVELOS -> 5.MÃOS)
+  // =========================================================================
+  function evaluateSequentialCalibration(landmarks) {
+    const stepMeta = CALIB_STEPS[state.calibStepIndex - 1] || CALIB_STEPS[0];
+    const st = state.calibStatus;
+
+    if (!landmarks || landmarks.length === 0) {
+      st.currentStepOk = false;
+      st.hint = stepMeta.instruction;
+      return {
+        stepMeta,
+        stepOk: false,
+        anchorPt: null,
+        hint: st.hint
+      };
+    }
+
+    const axial = getAxialSkeletonPoints(landmarks);
+    const lShOk = isPointVisible(landmarks, 11, 0.50);
+    const rShOk = isPointVisible(landmarks, 12, 0.50);
+    const lElOk = isPointVisible(landmarks, 13, 0.50);
+    const rElOk = isPointVisible(landmarks, 14, 0.50);
+    const lWrOk = isPointVisible(landmarks, 15, 0.50);
+    const rWrOk = isPointVisible(landmarks, 16, 0.50);
+    const shSpan = (axial && axial.shSpanNorm > 0) ? axial.shSpanNorm : 0.26;
+
+    let stepOk = false;
+    let anchorPt = null;
+    let hint = stepMeta.instruction;
+
+    // ETAPA 1: TRAVA CERVICAL NA REGIÃO DO NARIZ
+    if (state.calibStepIndex === 1) {
+      if (axial && axial.nose) {
+        const noseCenteredX = Math.abs(axial.nose.normX - 0.5) <= 0.14;
+        const noseZoneY = axial.nose.normY >= 0.22 && axial.nose.normY <= 0.52;
+        const headLevel = axial.headRollDeg <= 10;
+        stepOk = noseCenteredX && noseZoneY && headLevel;
+        anchorPt = { x1: axial.nose.x, y1: axial.nose.y, x2: axial.nose.x, y2: axial.nose.y };
+
+        if (!noseCenteredX || !noseZoneY) {
+          hint = 'Centralize o rosto no contorno da cabeça (região do nariz).';
+        } else if (!headLevel) {
+          hint = 'Endireite a cabeça: evite inclinar lateralmente para travar a cervical.';
+        } else {
+          hint = 'Nariz centralizado! Mantenha imóvel para travar a cervical...';
+        }
+      } else {
+        hint = 'Posicione o rosto de frente para a câmera.';
+      }
+    }
+
+    // ETAPA 2: TRAVA TORÁCICA NA REGIÃO DO ESTERNO (PRUMO COM O NARIZ TRAVADO)
+    else if (state.calibStepIndex === 2) {
+      if (axial && axial.sternum) {
+        const refNoseX = state.baseline.noseX || toScreenX(0.5);
+        const plumbOffsetPx = Math.abs(axial.sternum.x - refNoseX);
+        const maxPlumbTolPx = Math.max(26, state.drawRect.w * 0.045);
+        const sternumZoneY = axial.sternum.normY >= 0.40 && axial.sternum.normY <= 0.72;
+
+        stepOk = (plumbOffsetPx <= maxPlumbTolPx) && sternumZoneY;
+        anchorPt = { x1: axial.sternum.x, y1: axial.sternum.y, x2: axial.sternum.x, y2: axial.sternum.y };
+
+        if (!sternumZoneY) {
+          hint = 'Enquadre o tórax na silhueta para localizar o esterno.';
+        } else if (plumbOffsetPx > maxPlumbTolPx) {
+          hint = 'Alinhe o centro do peito (esterno) exatamente na vertical abaixo do nariz.';
+        } else {
+          hint = 'Eixo Nariz ↔ Esterno em prumo! Mantenha imóvel para travar o tórax...';
+        }
+      } else {
+        hint = 'Mostre os ombros e o tórax para rastrear o esterno.';
+      }
+    }
+
+    // ETAPA 3: TRAVA NOS OMBROS (NIVELAMENTO DA CINTURA ESCAPULAR)
+    else if (state.calibStepIndex === 3) {
+      if (lShOk && rShOk) {
+        const tilt = Math.abs(landmarks[11].y - landmarks[12].y);
+        const levelOk = tilt <= shSpan * 0.14;
+        stepOk = levelOk;
+        anchorPt = {
+          x1: toScreenX(landmarks[12].x),
+          y1: toScreenY(landmarks[12].y),
+          x2: toScreenX(landmarks[11].x),
+          y2: toScreenY(landmarks[11].y)
+        };
+
+        if (!levelOk) {
+          hint = 'Nivele os dois ombros na horizontal (relaxe os trapézios).';
+        } else {
+          hint = 'Ombros nivelados! Mantenha imóvel para travar a cintura escapular...';
+        }
+      } else {
+        hint = 'Mantenha os dois ombros visíveis dentro da silhueta.';
+      }
+    }
+
+    // ETAPA 4: TRAVA NOS COTOVELOS (ABAIXO DOS OMBROS + FLEXÃO ~90°)
+    else if (state.calibStepIndex === 4) {
+      if (lShOk && rShOk && lElOk && rElOk && lWrOk && rWrOk) {
+        const rSh = landmarks[12], rEl = landmarks[14], rWr = landmarks[16];
+        const lSh = landmarks[11], lEl = landmarks[13], lWr = landmarks[15];
+
+        const rHeightOk = (rEl.y >= rSh.y - shSpan * 0.08) && (rEl.y <= rSh.y + shSpan * 0.58);
+        const lHeightOk = (lEl.y >= lSh.y - shSpan * 0.08) && (lEl.y <= lSh.y + shSpan * 0.58);
+        const rAngle = computeJointAngleDeg(rSh, rEl, rWr);
+        const lAngle = computeJointAngleDeg(lSh, lEl, lWr);
+        const anglesOk = (rAngle >= 60 && rAngle <= 120) && (lAngle >= 60 && lAngle <= 120);
+
+        stepOk = rHeightOk && lHeightOk && anglesOk;
+        anchorPt = {
+          x1: toScreenX(rEl.x),
+          y1: toScreenY(rEl.y),
+          x2: toScreenX(lEl.x),
+          y2: toScreenY(lEl.y)
+        };
+
+        if (!rHeightOk || !lHeightOk) {
+          hint = 'Posicione os cotovelos nos círculos ligeiramente abaixo da linha dos ombros.';
+        } else if (!anglesOk) {
+          hint = 'Dobre os cotovelos formando ângulo próximo a 90°.';
+        } else {
+          hint = 'Cotovelos posicionados a 90°! Mantenha imóvel para travar...';
+        }
+      } else {
+        hint = 'Enquadre ombros, cotovelos e antebraços na silhueta.';
+      }
+    }
+
+    // ETAPA 5: TRAVA NAS MÃOS (ELEVADAS VERTICALMENTE ACIMA DOS COTOVELOS)
+    else if (state.calibStepIndex === 5) {
+      if (lElOk && rElOk && lWrOk && rWrOk) {
+        const rEl = landmarks[14], rWr = landmarks[16];
+        const lEl = landmarks[13], lWr = landmarks[15];
+
+        const rAbove = rWr.y < (rEl.y - shSpan * 0.25);
+        const lAbove = lWr.y < (lEl.y - shSpan * 0.25);
+        const rPlumb = Math.abs(rWr.x - rEl.x) <= shSpan * 0.34;
+        const lPlumb = Math.abs(lWr.x - lEl.x) <= shSpan * 0.34;
+
+        stepOk = rAbove && lAbove && rPlumb && lPlumb;
+        anchorPt = {
+          x1: toScreenX(rWr.x),
+          y1: toScreenY(rWr.y),
+          x2: toScreenX(lWr.x),
+          y2: toScreenY(lWr.y)
+        };
+
+        if (!rAbove || !lAbove) {
+          hint = 'Eleve as duas mãos até os marcadores superiores da silhueta.';
+        } else if (!rPlumb || !lPlumb) {
+          hint = 'Alinhe os antebraços na vertical exatamente acima dos cotovelos.';
+        } else {
+          hint = 'Mãos alinhadas! Concluindo bloqueio completo...';
+        }
+      } else {
+        hint = 'Mantenha as duas mãos abertas visíveis na parte superior.';
+      }
+    }
+
+    st.currentStepOk = stepOk;
+    st.hint = hint;
+
+    return { stepMeta, stepOk, anchorPt, hint };
+  }
+
+  // Consolida a trava da etapa atual e avança para a próxima (retorna true quando todas as 5 concluírem)
+  function commitCurrentCalibrationStep(landmarks) {
+    const axial = landmarks ? getAxialSkeletonPoints(landmarks) : null;
+    const step = state.calibStepIndex;
+
+    if (step === 1 && axial && axial.nose) {
+      state.baseline.noseX = axial.nose.x;
+      state.baseline.noseY = axial.nose.y;
+      state.baseline.headRollDeg = axial.headRollDeg;
+      state.calibStatus.cervical = true;
+    } else if (step === 2 && axial && axial.sternum) {
+      state.baseline.sternumX = axial.sternum.x;
+      state.baseline.sternumY = axial.sternum.y;
+      state.baseline.axialDistPx = Math.max(40, Math.abs(state.baseline.sternumY - state.baseline.noseY));
+      state.calibStatus.thoracic = true;
+    } else if (step === 3 && landmarks && landmarks[11] && landmarks[12]) {
+      state.baseline.rShoulderX = toScreenX(landmarks[12].x);
+      state.baseline.rShoulderY = toScreenY(landmarks[12].y);
+      state.baseline.lShoulderX = toScreenX(landmarks[11].x);
+      state.baseline.lShoulderY = toScreenY(landmarks[11].y);
+      state.baseline.shoulderCenterX = (state.baseline.rShoulderX + state.baseline.lShoulderX) / 2;
+      state.baseline.shoulderCenterY = (state.baseline.rShoulderY + state.baseline.lShoulderY) / 2;
+      state.baseline.shoulderWidthPx = Math.max(60, Math.round(Math.abs(state.baseline.lShoulderX - state.baseline.rShoulderX)));
+      state.calibStatus.shoulders = true;
+    } else if (step === 4 && landmarks && landmarks[13] && landmarks[14]) {
+      state.baseline.rElbowX = toScreenX(landmarks[14].x);
+      state.baseline.rElbowY = toScreenY(landmarks[14].y);
+      state.baseline.lElbowX = toScreenX(landmarks[13].x);
+      state.baseline.lElbowY = toScreenY(landmarks[13].y);
+      if (landmarks[12] && landmarks[16]) {
+        state.baseline.rElbowAngleDeg = Math.round(computeJointAngleDeg(landmarks[12], landmarks[14], landmarks[16]));
+      }
+      if (landmarks[11] && landmarks[15]) {
+        state.baseline.lElbowAngleDeg = Math.round(computeJointAngleDeg(landmarks[11], landmarks[13], landmarks[15]));
+      }
+      state.calibStatus.elbows = true;
+    } else if (step === 5 && landmarks && landmarks[15] && landmarks[16]) {
+      state.baseline.rWristX = toScreenX(landmarks[16].x);
+      state.baseline.rWristY = toScreenY(landmarks[16].y);
+      state.baseline.lWristX = toScreenX(landmarks[15].x);
+      state.baseline.lWristY = toScreenY(landmarks[15].y);
+      state.calibStatus.hands = true;
+      state.calibStatus.allRequiredOk = true;
+      state.baseline.calibrated = true;
+      state.baseline.method = 'Bloqueio Sequencial em 5 Etapas';
+      return true;
+    }
+
+    if (state.calibStepIndex < 5) {
+      state.calibStepIndex += 1;
+      state.calibHoldStart = 0;
+      state.calibAnchor = null;
+      state.calibStatus.currentStepOk = false;
+    }
+    return false;
+  }
+
+  // Fallback para "Iniciar Direto" pelo terapeuta
   function capturePosturalBaseline(methodLabel, canvasW, canvasH) {
     const lm = state.smoothedLandmarks;
+    const axial = lm ? getAxialSkeletonPoints(lm) : null;
     const hasShoulders = lm && lm[11] && lm[12];
-    const upperPts = lm ? getUpperAnatomicalPoints(lm) : null;
 
-    const shCenterX = hasShoulders ? (toScreenX(lm[11].x) + toScreenX(lm[12].x)) / 2 : canvasW * 0.5;
-    const shCenterY = hasShoulders ? (toScreenY(lm[11].y) + toScreenY(lm[12].y)) / 2 : canvasH * 0.34;
+    const shCenterX = axial && axial.shoulderMid ? axial.shoulderMid.x : canvasW * 0.5;
+    const shCenterY = axial && axial.shoulderMid ? axial.shoulderMid.y : canvasH * 0.50;
+    const noseX = axial && axial.nose ? axial.nose.x : shCenterX;
+    const noseY = axial && axial.nose ? axial.nose.y : canvasH * 0.37;
+    const sternumX = axial && axial.sternum ? axial.sternum.x : shCenterX;
+    const sternumY = axial && axial.sternum ? axial.sternum.y : canvasH * 0.56;
+    const shWidth = hasShoulders ? Math.max(60, Math.round(Math.abs(toScreenX(lm[11].x) - toScreenX(lm[12].x)))) : Math.round(canvasW * 0.25);
 
     state.baseline = {
-      calibrated: Boolean(hasShoulders),
+      calibrated: Boolean(hasShoulders && axial && axial.nose && axial.sternum),
       method: methodLabel,
+      noseX,
+      noseY,
+      headRollDeg: axial ? axial.headRollDeg : 0,
+      sternumX,
+      sternumY,
+      axialDistPx: Math.max(40, Math.abs(sternumY - noseY)),
+      rShoulderX: hasShoulders ? toScreenX(lm[12].x) : shCenterX - shWidth / 2,
+      rShoulderY: hasShoulders ? toScreenY(lm[12].y) : shCenterY,
+      lShoulderX: hasShoulders ? toScreenX(lm[11].x) : shCenterX + shWidth / 2,
+      lShoulderY: hasShoulders ? toScreenY(lm[11].y) : shCenterY,
       shoulderCenterX: shCenterX,
       shoulderCenterY: shCenterY,
-      sternumX: (upperPts && upperPts.sternum) ? upperPts.sternum.x : shCenterX,
-      sternumY: (upperPts && upperPts.sternum) ? upperPts.sternum.y : canvasH * 0.42,
-      navelX: (upperPts && upperPts.navel) ? upperPts.navel.x : shCenterX,
-      navelY: (upperPts && upperPts.navel) ? upperPts.navel.y : canvasH * 0.64,
-      shoulderWidthPx: hasShoulders ? Math.round(Math.abs(toScreenX(lm[11].x) - toScreenX(lm[12].x))) : 0,
-      hipCenterX: shCenterX,
-      hipCenterY: canvasH * 0.68,
-      kneeCenterY: canvasH * 0.82
+      shoulderWidthPx: shWidth,
+      rElbowX: lm && lm[14] ? toScreenX(lm[14].x) : canvasW * 0.20,
+      rElbowY: lm && lm[14] ? toScreenY(lm[14].y) : canvasH * 0.60,
+      lElbowX: lm && lm[13] ? toScreenX(lm[13].x) : canvasW * 0.80,
+      lElbowY: lm && lm[13] ? toScreenY(lm[13].y) : canvasH * 0.60,
+      rElbowAngleDeg: 90,
+      lElbowAngleDeg: 90,
+      rWristX: lm && lm[16] ? toScreenX(lm[16].x) : canvasW * 0.20,
+      rWristY: lm && lm[16] ? toScreenY(lm[16].y) : canvasH * 0.28,
+      lWristX: lm && lm[15] ? toScreenX(lm[15].x) : canvasW * 0.80,
+      lWristY: lm && lm[15] ? toScreenY(lm[15].y) : canvasH * 0.28
     };
+  }
+
+  // =========================================================================
+  // ANÁLISE POSTURAL CONTÍNUA DURANTE O JOGO TERAPÊUTICO
+  // =========================================================================
+  function evaluateLivePosturalCompensations(landmarks) {
+    if (!state.baseline.calibrated || !landmarks) {
+      state.livePostureWarning = '';
+      return;
+    }
+
+    const now = performance.now();
+    const axial = getAxialSkeletonPoints(landmarks);
+    const shWidth = Math.max(80, state.baseline.shoulderWidthPx || 180);
+    const pm = state.metrics.posture;
+    const cd = state.postureAlertCooldowns;
+    const warnings = [];
+
+    // 1. LATERALIDADE / INCLINAÇÃO DE CABEÇA (Nariz vs Vertical do Esterno)
+    if (axial && axial.nose && axial.sternum) {
+      const dxHead = Math.abs(axial.nose.x - axial.sternum.x);
+      const dyHead = Math.max(35, axial.sternum.y - axial.nose.y);
+      const headLatDeg = Math.round((Math.atan2(dxHead, dyHead) * 180) / Math.PI);
+      const effectiveHeadDeg = Math.max(headLatDeg, Math.round(axial.headRollDeg));
+
+      if (effectiveHeadDeg > 11) {
+        pm.headTiltSamples.push(effectiveHeadDeg);
+        if (effectiveHeadDeg > pm.headMaxTiltDeg) pm.headMaxTiltDeg = effectiveHeadDeg;
+        if (now - cd.head > 2200) {
+          cd.head = now;
+          pm.headTiltEpisodes += 1;
+        }
+        warnings.push(`Inclinação lateral de cabeça (${effectiveHeadDeg}°)`);
+      }
+
+      // 2. INCLINAÇÃO LATERAL DE TRONCO (Deslocamento horizontal do Esterno em relação à trava)
+      const trunkShiftX = Math.abs(axial.sternum.x - state.baseline.sternumX);
+      const trunkLatDeg = Math.round((Math.atan2(trunkShiftX, shWidth * 1.4) * 180) / Math.PI);
+      if (trunkShiftX > shWidth * 0.17) {
+        if (trunkLatDeg > pm.trunkMaxLateralDeg) pm.trunkMaxLateralDeg = trunkLatDeg;
+        if (now - cd.trunkLat > 2200) {
+          cd.trunkLat = now;
+          pm.trunkLateralEpisodes += 1;
+        }
+        warnings.push(`Inclinação lateral de tronco (${trunkLatDeg}°)`);
+      }
+
+      // 3. COMPENSAÇÃO ANTERIOR DE TRONCO SENTADO (Aumento aparente da largura biacromial + queda esternal)
+      if (isPointVisible(landmarks, 11, 0.48) && isPointVisible(landmarks, 12, 0.48)) {
+        const liveShWidth = Math.abs(toScreenX(landmarks[11].x) - toScreenX(landmarks[12].x));
+        const widthExpansionPct = Math.round(((liveShWidth - shWidth) / shWidth) * 100);
+        const sternumDropPx = axial.sternum.y - state.baseline.sternumY;
+
+        if (widthExpansionPct > 16 && sternumDropPx > shWidth * 0.08) {
+          if (widthExpansionPct > pm.trunkMaxAnteriorPct) pm.trunkMaxAnteriorPct = widthExpansionPct;
+          if (now - cd.trunkAnt > 2400) {
+            cd.trunkAnt = now;
+            pm.trunkAnteriorEpisodes += 1;
+          }
+          warnings.push('Compensação anterior de tronco (mantenha costas apoiadas)');
+        }
+      }
+    }
+
+    // 4. COMPENSAÇÃO DE OMBROS (Elevação de trapézio acima da linha basal travada)
+    if (isPointVisible(landmarks, 12, 0.48)) {
+      const rShY = toScreenY(landmarks[12].y);
+      const elevR = state.baseline.rShoulderY - rShY; // Y menor = ombro subiu
+      if (elevR > shWidth * 0.15) {
+        const pct = Math.round((elevR / shWidth) * 100);
+        if (pct > pm.shoulderMaxElevPct) pm.shoulderMaxElevPct = pct;
+        if (now - cd.shoulderR > 2200) {
+          cd.shoulderR = now;
+          pm.shoulderElevRightEpisodes += 1;
+        }
+        warnings.push('Elevação compensatória de Ombro Direito');
+      }
+    }
+    if (isPointVisible(landmarks, 11, 0.48)) {
+      const lShY = toScreenY(landmarks[11].y);
+      const elevL = state.baseline.lShoulderY - lShY;
+      if (elevL > shWidth * 0.15) {
+        const pct = Math.round((elevL / shWidth) * 100);
+        if (pct > pm.shoulderMaxElevPct) pm.shoulderMaxElevPct = pct;
+        if (now - cd.shoulderL > 2200) {
+          cd.shoulderL = now;
+          pm.shoulderElevLeftEpisodes += 1;
+        }
+        warnings.push('Elevação compensatória de Ombro Esquerdo');
+      }
+    }
+
+    // 5. DESVIO DE MÃOS / PUNHOS (Antebraço vs Eixo Metacarpal Indicador/Mínimo)
+    const checkWrist = (elIdx, wrIdx, idxFinger, pinkyIdx, side) => {
+      if (!isPointVisible(landmarks, elIdx, 0.48) || !isPointVisible(landmarks, wrIdx, 0.48)) return;
+      const hasIdx = isPointVisible(landmarks, idxFinger, 0.45);
+      const hasPinky = isPointVisible(landmarks, pinkyIdx, 0.45);
+      if (!hasIdx && !hasPinky) return;
+
+      const elX = toScreenX(landmarks[elIdx].x), elY = toScreenY(landmarks[elIdx].y);
+      const wrX = toScreenX(landmarks[wrIdx].x), wrY = toScreenY(landmarks[wrIdx].y);
+      const handX = hasIdx && hasPinky
+        ? (toScreenX(landmarks[idxFinger].x) + toScreenX(landmarks[pinkyIdx].x)) / 2
+        : toScreenX(landmarks[hasIdx ? idxFinger : pinkyIdx].x);
+      const handY = hasIdx && hasPinky
+        ? (toScreenY(landmarks[idxFinger].y) + toScreenY(landmarks[pinkyIdx].y)) / 2
+        : toScreenY(landmarks[hasIdx ? idxFinger : pinkyIdx].y);
+
+      const devDeg = Math.round(computeVectorAngleDeg(wrX - elX, wrY - elY, handX - wrX, handY - wrY));
+      if (devDeg > 26 && devDeg < 110) {
+        if (devDeg > pm.wristMaxDevDeg) pm.wristMaxDevDeg = devDeg;
+        if (side === 'right' && now - cd.wristR > 2400) {
+          cd.wristR = now;
+          pm.wristDevRightEpisodes += 1;
+        } else if (side === 'left' && now - cd.wristL > 2400) {
+          cd.wristL = now;
+          pm.wristDevLeftEpisodes += 1;
+        }
+      }
+    };
+
+    checkWrist(14, 16, 20, 18, 'right');
+    checkWrist(13, 15, 19, 17, 'left');
+
+    state.livePostureWarning = warnings.length > 0 ? warnings[0] : '';
+  }
+
+  // Registra o ângulo de extensão do cotovelo no momento exato em que o paciente toca o alvo
+  function recordReachElbowAngle(side, landmarks) {
+    if (!landmarks) return;
+    const pm = state.metrics.posture;
+    if (side === 'right' && isPointVisible(landmarks, 12, 0.45) && isPointVisible(landmarks, 14, 0.45) && isPointVisible(landmarks, 16, 0.45)) {
+      const deg = Math.round(computeJointAngleDeg(landmarks[12], landmarks[14], landmarks[16]));
+      if (deg >= 30 && deg <= 180) pm.elbowReachAnglesRight.push(deg);
+    } else if (side === 'left' && isPointVisible(landmarks, 11, 0.45) && isPointVisible(landmarks, 13, 0.45) && isPointVisible(landmarks, 15, 0.45)) {
+      const deg = Math.round(computeJointAngleDeg(landmarks[11], landmarks[13], landmarks[15]));
+      if (deg >= 30 && deg <= 180) pm.elbowReachAnglesLeft.push(deg);
+    }
   }
 
   function resetSessionState() {
@@ -377,8 +771,19 @@ window.TheraModel = (function () {
     state.ecoThrottle = false;
     state.lowFpsStreak = 0;
     state.calibHoldStart = 0;
+    state.calibAnchor = null;
     state.lastWrongWarnTime = 0;
     state.wrongLimbBanner = null;
+    state.livePostureWarning = '';
+    state.postureAlertCooldowns = {
+      head: 0,
+      trunkLat: 0,
+      trunkAnt: 0,
+      shoulderR: 0,
+      shoulderL: 0,
+      wristR: 0,
+      wristL: 0
+    };
     state.remainingSec = state.durationSec;
 
     state.perf.fpsSamples = [];
@@ -399,7 +804,24 @@ window.TheraModel = (function () {
       hitsLower: 0,
       midlineCrossings: 0,
       wrongLimbAttempts: 0,
-      zones: { supEsq: 0, supDir: 0, infEsq: 0, infDir: 0 }
+      zones: { supEsq: 0, supDir: 0, infEsq: 0, infDir: 0 },
+      posture: {
+        headTiltEpisodes: 0,
+        headMaxTiltDeg: 0,
+        headTiltSamples: [],
+        trunkLateralEpisodes: 0,
+        trunkMaxLateralDeg: 0,
+        trunkAnteriorEpisodes: 0,
+        trunkMaxAnteriorPct: 0,
+        shoulderElevRightEpisodes: 0,
+        shoulderElevLeftEpisodes: 0,
+        shoulderMaxElevPct: 0,
+        elbowReachAnglesRight: [],
+        elbowReachAnglesLeft: [],
+        wristDevRightEpisodes: 0,
+        wristDevLeftEpisodes: 0,
+        wristMaxDevDeg: 0
+      }
     };
   }
 
@@ -497,8 +919,8 @@ window.TheraModel = (function () {
     }
 
     const refMidX = state.baseline.calibrated ? state.baseline.sternumX : (canvasW * 0.5);
-    const refShoulderY = state.baseline.calibrated ? state.baseline.shoulderCenterY : (canvasH * 0.36);
-    const refNavelY = state.baseline.calibrated ? state.baseline.navelY : (canvasH * 0.62);
+    const refShoulderY = state.baseline.calibrated ? state.baseline.shoulderCenterY : (canvasH * 0.50);
+    const refSternumY = state.baseline.calibrated ? state.baseline.sternumY : (canvasH * 0.56);
 
     const anatomicalRightOnRight = state.mirror;
     const screenSideForRightLimb = anatomicalRightOnRight ? 'right' : 'left';
@@ -523,11 +945,11 @@ window.TheraModel = (function () {
 
     const minY = marginTop;
     let maxY = state.baseline.calibrated
-      ? Math.max(marginTop + 40, Math.min(canvasH - marginBottom, refNavelY + 10))
-      : (canvasH * 0.62);
+      ? Math.max(marginTop + 40, Math.min(canvasH - marginBottom, refSternumY + 60))
+      : (canvasH * 0.68);
 
     if (state.focusMode === 'upper') {
-      maxY = Math.max(marginTop + 26, Math.min(canvasH * 0.45, refShoulderY - 6));
+      maxY = Math.max(marginTop + 26, Math.min(canvasH * 0.48, refShoulderY - 12));
     }
 
     if (maxX <= minX) { minX = marginX; maxX = canvasW - marginX; }
@@ -543,7 +965,7 @@ window.TheraModel = (function () {
     const fullLimbName = getLimbDisplayName(limbType, requiredSide);
     const isCrossing = (state.focusMode === 'midline');
     const promptText = isCrossing
-      ? `Cruze a linha do esterno com: ${fullLimbName.toUpperCase()}`
+      ? `Cruze o eixo Nariz-Esterno com: ${fullLimbName.toUpperCase()}`
       : `Toque o alvo com: ${fullLimbName.toUpperCase()}`;
 
     state.target = {
@@ -580,11 +1002,14 @@ window.TheraModel = (function () {
   }
 
   function getBodyAxisX(landmarks, canvasW) {
-    const upperPts = getUpperAnatomicalPoints(landmarks);
-    if (upperPts && upperPts.sternum) {
-      return upperPts.sternum.x;
+    if (state.baseline.calibrated) {
+      return state.baseline.sternumX;
     }
-    return state.baseline.calibrated ? state.baseline.sternumX : (canvasW / 2);
+    const axial = getAxialSkeletonPoints(landmarks);
+    if (axial && axial.sternum) {
+      return axial.sternum.x;
+    }
+    return canvasW / 2;
   }
 
   function evaluateEffectorContact(effector, midlineX, hitPad, canvasW, canvasH) {
@@ -625,6 +1050,8 @@ window.TheraModel = (function () {
     state.wrongLimbBanner = null;
     state.metrics.reactionTimesAll.push(reactionMs);
     state.metrics.hitsUpper += 1;
+
+    recordReachElbowAngle(effector.side, state.smoothedLandmarks);
 
     if (effector.side === 'right') {
       state.metrics.hitsRight += 1;
@@ -695,14 +1122,54 @@ window.TheraModel = (function () {
 
     const displayPatient = (state.patientName && state.patientName.trim()) ? state.patientName.trim() : 'Não identificado';
     const z = state.metrics.zones;
+    const pm = state.metrics.posture;
     const dateStr = new Date().toLocaleString('pt-BR');
+
     const calibSummary = state.baseline.calibrated
       ? `${state.baseline.method} (Largura biacromial: ${state.baseline.shoulderWidthPx}px)`
       : state.baseline.method;
 
-    const segmentBreakdown = `- Cruzamentos da Linha do Esterno Executados: ${state.metrics.midlineCrossings}\n- Tentativas com Mão Incorreta (Bloqueadas): ${state.metrics.wrongLimbAttempts}`;
+    const avgHeadDeg = avg(pm.headTiltSamples);
+    const avgElbowR = avg(pm.elbowReachAnglesRight);
+    const avgElbowL = avg(pm.elbowReachAnglesLeft);
 
-    const reportText = `RELATÓRIO DE INTERVENÇÃO FISIOTERAPÊUTICA INTERATIVA (THERAPLAY)\nData/Hora: ${dateStr}\nPaciente: ${displayPatient}\nEnquadramento: Membros Superiores (Cabeça, Linha do Esterno, Umbigo e MMSS 90°/90°)\nCalibração Postural Pré-Sessão: ${calibSummary}\nTempo Efetivo de Atividade: ${elapsedSec}s (Configurado: ${state.durationSec}s)\n\nINDICADORES BIOMECÂNICOS E VISOMOTORES:\n- Alcances/Acertos Validados: ${state.score} (${(state.score / (elapsedSec / 60)).toFixed(1)} alcances/min)\n- Tempo Médio de Reação Global: ${avgAll ? avgAll + ' ms' : 'N/A'}\n- Desempenho Mão Direita: ${state.metrics.hitsRight} acertos (Reação média: ${avgRight ? avgRight + ' ms' : 'N/A'})\n- Desempenho Mão Esquerda: ${state.metrics.hitsLeft} acertos (Reação média: ${avgLeft ? avgLeft + ' ms' : 'N/A'})\n- Índice de Simetria Bilateral: ${totalSideHits ? symmetryPct + '%' : 'N/A'}\n${segmentBreakdown}\n- Distribuição Espacial: Sup. Esq (${z.supEsq}) | Sup. Dir (${z.supDir}) | Inf. Esq (${z.infEsq}) | Inf. Dir (${z.infDir})`;
+    const totalCompEpisodes =
+      pm.headTiltEpisodes +
+      pm.trunkLateralEpisodes +
+      pm.trunkAnteriorEpisodes +
+      pm.shoulderElevRightEpisodes +
+      pm.shoulderElevLeftEpisodes +
+      pm.wristDevRightEpisodes +
+      pm.wristDevLeftEpisodes;
+
+    const posturalBlock = [
+      'ANÁLISE POSTURAL E COMPENSAÇÕES INTRA-SESSÃO (EIXO AXIAL + MMSS):',
+      `- Cabeça / Cervical (Lateralidade): ${pm.headTiltEpisodes} episódio(s) de inclinação lateral (Média: ${avgHeadDeg ? avgHeadDeg + '°' : '0°'} | Máx: ${pm.headMaxTiltDeg}°)`,
+      `- Tronco (Inclinação Lateral): ${pm.trunkLateralEpisodes} episódio(s) de desvio lateral do eixo Nariz-Esterno (Máx: ${pm.trunkMaxLateralDeg}°)`,
+      `- Tronco (Compensação Anterior Sentado): ${pm.trunkAnteriorEpisodes} episódio(s) de anteriorização do tronco (Máx: ${pm.trunkMaxAnteriorPct}%)`,
+      `- Ombros (Elevação Compensatória): Dir. ${pm.shoulderElevRightEpisodes}x | Esq. ${pm.shoulderElevLeftEpisodes}x (Elevação máx: ${pm.shoulderMaxElevPct}%)`,
+      `- Cotovelos (Extensão média no alcance): Dir. ${avgElbowR ? avgElbowR + '°' : 'N/A'} | Esq. ${avgElbowL ? avgElbowL + '°' : 'N/A'}`,
+      `- Mãos / Punhos (Desvio radial/ulnar): Dir. ${pm.wristDevRightEpisodes}x | Esq. ${pm.wristDevLeftEpisodes}x (Desvio máx: ${pm.wristMaxDevDeg}°)`
+    ].join('\n');
+
+    const reportText = `RELATÓRIO DE INTERVENÇÃO FISIOTERAPÊUTICA INTERATIVA (THERAPLAY)
+Data/Hora: ${dateStr}
+Paciente: ${displayPatient}
+Enquadramento: Membros Superiores (Bloqueio Cervical/Nariz, Torácico/Esterno, Ombros, Cotovelos e Mãos)
+Calibração Postural Pré-Sessão: ${calibSummary}
+Tempo Efetivo de Atividade: ${elapsedSec}s (Configurado: ${state.durationSec}s)
+
+INDICADORES BIOMECÂNICOS E VISOMOTORES:
+- Alcances/Acertos Validados: ${state.score} (${(state.score / (elapsedSec / 60)).toFixed(1)} alcances/min)
+- Tempo Médio de Reação Global: ${avgAll ? avgAll + ' ms' : 'N/A'}
+- Desempenho Mão Direita: ${state.metrics.hitsRight} acertos (Reação média: ${avgRight ? avgRight + ' ms' : 'N/A'})
+- Desempenho Mão Esquerda: ${state.metrics.hitsLeft} acertos (Reação média: ${avgLeft ? avgLeft + ' ms' : 'N/A'})
+- Índice de Simetria Bilateral: ${totalSideHits ? symmetryPct + '%' : 'N/A'}
+- Cruzamentos de Linha Média (Nariz ↔ Esterno): ${state.metrics.midlineCrossings}
+- Tentativas com Mão Incorreta (Bloqueadas): ${state.metrics.wrongLimbAttempts}
+- Distribuição Espacial: Sup. Esq (${z.supEsq}) | Sup. Dir (${z.supDir}) | Inf. Esq (${z.infEsq}) | Inf. Dir (${z.infDir})
+
+${posturalBlock}`;
 
     try {
       const list = JSON.parse(localStorage.getItem('theraplay_sessions_v1') || '[]');
@@ -725,8 +1192,8 @@ window.TheraModel = (function () {
       totalSideHits,
       hitsRight: state.metrics.hitsRight,
       hitsLeft: state.metrics.hitsLeft,
-      extraLabel: 'Linha Média',
-      extraValue: String(state.metrics.midlineCrossings),
+      extraLabel: state.focusMode === 'midline' ? 'Linha Média' : 'Compensações',
+      extraValue: state.focusMode === 'midline' ? String(state.metrics.midlineCrossings) : String(totalCompEpisodes),
       reportText
     };
   }
@@ -747,6 +1214,7 @@ window.TheraModel = (function () {
 
   return {
     SESSION_CONFIGS,
+    CALIB_STEPS,
     state,
     updateDrawRect,
     toScreenX,
@@ -754,9 +1222,11 @@ window.TheraModel = (function () {
     getProportionalTargetRadius,
     updateSmoothedLandmarks,
     isPointVisible,
-    getUpperAnatomicalPoints,
-    evaluatePosturalLock,
+    getAxialSkeletonPoints,
+    evaluateSequentialCalibration,
+    commitCurrentCalibrationStep,
     capturePosturalBaseline,
+    evaluateLivePosturalCompensations,
     resetSessionState,
     recordFpsSample,
     recordAiLatency,
