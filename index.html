@@ -70,7 +70,7 @@
       </span>
       <h2 class="text-xl sm:text-2xl font-black text-white mt-2">Iniciar Sessão Terapêutica</h2>
       <p class="text-xs sm:text-sm text-slate-300 mt-1">
-        Informe o nome ou código do paciente para gerar o relatório clínico ao final da atividade.
+        Informe o nome ou código do paciente para gerar o relatório clínico e o vídeo da sessão.
       </p>
 
       <div class="mt-4">
@@ -107,7 +107,7 @@
     <div class="my-auto max-w-4xl w-full mx-auto">
       <div class="text-center mb-4">
         <h2 class="text-xl sm:text-2xl font-black text-white">Selecione o Plano Corporal</h2>
-        <p class="text-xs sm:text-sm text-slate-300 mt-1">Módulo de Membros Superiores ativo com trava anatômica 90°/90°.</p>
+        <p class="text-xs sm:text-sm text-slate-300 mt-1">Bloqueio sequencial em 5 etapas (Nariz, Esterno, Ombros, Cotovelos e Mãos).</p>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
@@ -125,7 +125,7 @@
             </div>
             <h3 class="text-lg font-black text-white mt-3">Cintura pra Cima</h3>
             <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
-              Rastreia cabeça, linha do esterno, umbigo/barriga, ombros, cotovelos e mãos (posição 90°/90°).
+              Trava cervical (nariz), torácica (esterno), ombros, cotovelos e mãos na posição de referência.
             </p>
           </div>
           <div class="mt-4 text-xs font-extrabold text-emerald-400">Avançar para Objetivo →</div>
@@ -200,7 +200,7 @@
       <div class="lg:col-span-7 bg-slate-900/85 border border-slate-800 rounded-3xl p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between mb-2">
           <h3 class="text-sm font-black text-white">Objetivo Motor da Sessão</h3>
-          <span class="text-[10px] font-bold text-emerald-300">Trava de Extremidade Ativa</span>
+          <span class="text-[10px] font-bold text-emerald-300">Trava Axial + Extremidade</span>
         </div>
         <div id="focusCardsList" class="space-y-1.5 overflow-y-auto max-h-[56dvh] pr-1"></div>
       </div>
@@ -229,7 +229,7 @@
           </div>
 
           <div class="p-3 rounded-2xl bg-slate-950/90 border border-slate-800 text-[11px] text-slate-300 leading-relaxed">
-            <strong class="text-emerald-300">Calibração "Mãos ao Alto (90°/90°)":</strong> O sistema valida Cabeça, Linha do Esterno, Umbigo/Barriga e Ombros/Cotovelos/Mãos elevados a 90° antes de liberar os alvos.
+            <strong class="text-emerald-300">Gravação Local:</strong> A terapia com o rastreio postural é gravada localmente e fica disponível para download ao encerrar.
           </div>
         </div>
 
@@ -244,16 +244,16 @@
   </section>
 
   <!-- =====================================================================
-       TELA 4: ARENA INTERATIVA (CALIBRAÇÃO GUIADA 90°/90° + JOGO)
+       TELA 4: ARENA INTERATIVA (CALIBRAÇÃO AXIAL + JOGO + GRAVAÇÃO)
        ===================================================================== -->
   <section id="screen-arena" class="app-screen hidden relative w-full h-[100dvh] bg-black overflow-hidden">
     <canvas id="gameCanvas" class="w-full h-full block"></canvas>
 
     <!-- HUD DE CALIBRAÇÃO -->
     <div id="calibrationHud" class="hidden absolute inset-x-0 top-0 p-3 flex flex-col items-center pointer-events-none">
-      <div class="max-w-xl w-full bg-slate-950/85 backdrop-blur-md border border-slate-700 rounded-2xl p-3 shadow-2xl pointer-events-auto">
+      <div class="max-w-2xl w-full bg-slate-950/88 backdrop-blur-md border border-slate-700 rounded-2xl p-3 shadow-2xl pointer-events-auto">
         <div class="flex items-center justify-between gap-2">
-          <h3 id="calibSessionTitle" class="text-xs sm:text-sm font-black text-white">Trava Postural: Membros Superiores</h3>
+          <h3 id="calibSessionTitle" class="text-xs sm:text-sm font-black text-white">Bloqueio Sequencial em 5 Etapas</h3>
           <div class="flex items-center gap-1.5">
             <button id="btnForceUnlock" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-[11px] font-extrabold text-white cursor-pointer">
               Iniciar Direto
@@ -270,7 +270,7 @@
           <div id="calibProgressBar" class="h-full bg-emerald-400 transition-all duration-150" style="width: 0%"></div>
         </div>
         <p id="calibStatusText" class="text-[11px] font-semibold text-amber-200 mt-1">
-          Alinhe cabeça, esterno, umbigo e braços em 90° ("mãos ao alto")...
+          Centralize a cabeça na silhueta e mantenha o nariz alinhado sem inclinar o pescoço.
         </p>
       </div>
     </div>
@@ -292,6 +292,10 @@
           <div class="text-[9px] font-extrabold uppercase text-slate-400">FPS</div>
           <div id="hudFps" class="text-sm font-black tabular-nums text-slate-300">60</div>
         </div>
+        <span id="hudRecBadge" class="hidden px-2 py-0.5 rounded-md bg-rose-600/30 border border-rose-400 text-[10px] font-black text-rose-200 flex items-center gap-1">
+          <span class="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
+          <span>REC</span>
+        </span>
         <span id="hudEcoBadge" class="hidden px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400 text-[10px] font-extrabold text-amber-300">ECO</span>
       </div>
 
@@ -309,7 +313,7 @@
   </section>
 
   <!-- =====================================================================
-       TELA 5: RELATÓRIO BIOMECÂNICO PÓS-SESSÃO + BOTÃO DE DESEMPENHO TÉCNICO
+       TELA 5: RELATÓRIO BIOMECÂNICO PÓS-SESSÃO + SALVAR VÍDEO
        ===================================================================== -->
   <section id="screen-report" class="app-screen hidden h-[100dvh] flex-col justify-between p-4 sm:p-6 overflow-y-auto">
     <div class="flex items-center justify-between gap-2">
@@ -333,6 +337,39 @@
     </div>
 
     <div class="my-auto max-w-4xl w-full mx-auto space-y-3.5 py-2">
+      <!-- CARTÃO DE DOWNLOAD E REVISÃO DO VÍDEO GRAVADO -->
+      <div id="videoExportCard" class="hidden p-3.5 rounded-2xl bg-gradient-to-r from-sky-950/90 to-slate-900/95 border border-sky-500/50 shadow-lg">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/50 flex items-center justify-center shrink-0 text-sky-300">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <div>
+              <div class="text-xs font-black text-white">Vídeo da Terapia Gravado</div>
+              <div id="videoExportMeta" class="text-[11px] text-sky-300 mt-0.5">Pronto para salvar no dispositivo</div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button id="btnToggleVideoPreview" type="button"
+              class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-extrabold text-slate-100 cursor-pointer">
+              Assistir Vídeo
+            </button>
+            <button id="btnDownloadVideo" type="button"
+              class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black shadow flex items-center gap-1.5 cursor-pointer">
+              <span>⬇</span>
+              <span>Salvar Vídeo</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="videoPreviewWrapper" class="hidden mt-3 pt-3 border-t border-slate-800">
+          <video id="recordedVideoPlayer" controls playsinline class="w-full max-h-64 rounded-xl bg-black border border-slate-700"></video>
+        </div>
+      </div>
+
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
           <div class="text-[10px] font-extrabold uppercase text-slate-400">Alcances / Acertos</div>
@@ -354,8 +391,8 @@
 
       <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
         <div class="flex justify-between text-xs font-bold mb-1.5">
-          <span id="symmetryLabelLeft" class="text-emerald-300">Lado Esquerdo: 0 (50%)</span>
-          <span id="symmetryLabelRight" class="text-amber-300">Lado Direito: 0 (50%)</span>
+          <span id="symmetryLabelLeft" class="text-emerald-300">Mão Esquerda: 0 (50%)</span>
+          <span id="symmetryLabelRight" class="text-amber-300">Mão Direita: 0 (50%)</span>
         </div>
         <div class="w-full h-3 rounded-full bg-slate-800 overflow-hidden flex">
           <div id="symmetryBarLeft" class="h-full bg-emerald-500 transition-all" style="width: 50%"></div>
@@ -447,6 +484,14 @@
         <div class="space-y-2">
           <label class="flex items-center justify-between p-3 rounded-2xl bg-slate-950 border border-slate-800 cursor-pointer">
             <div>
+              <div class="text-xs font-extrabold text-white">Gravar Vídeo da Sessão</div>
+              <div class="text-[11px] text-slate-400">Gera arquivo local para salvar ao final</div>
+            </div>
+            <input id="chkRecordSession" type="checkbox" checked class="w-5 h-5 accent-sky-500" />
+          </label>
+
+          <label class="flex items-center justify-between p-3 rounded-2xl bg-slate-950 border border-slate-800 cursor-pointer">
+            <div>
               <div class="text-xs font-extrabold text-white">Espelhar Imagem na Tela</div>
               <div class="text-[11px] text-slate-400">Recomendado para câmera frontal</div>
             </div>
@@ -476,7 +521,7 @@
         <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between">
           <div>
             <div class="font-black text-white text-sm">TheraPlay</div>
-            <div class="text-[11px] text-slate-400 mt-0.5">Versão 2.3 • Arquitetura MVC Modular</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Versão 2.5 • Arquitetura MVC Modular</div>
           </div>
           <span id="scriptStatusBadge" class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-950/90 text-rose-300 border border-rose-400/40">
             Carregando
@@ -484,9 +529,9 @@
         </div>
 
         <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1.5 leading-relaxed text-slate-300">
-          <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">Privacidade e Processamento</div>
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">Privacidade e Processamento Local</div>
           <p class="text-[11px]">
-            O rastreamento biomecânico é processado 100% localmente no dispositivo em tempo real. Nenhuma imagem ou vídeo da câmera é gravado, armazenado ou enviado para servidores externos.
+            O rastreamento biomecânico e a gravação opcional da terapia ocorrem 100% localmente na memória do dispositivo. Nenhum vídeo ou imagem é enviado para servidores externos; o arquivo só é salvo se o terapeuta clicar em "Salvar Vídeo" ao final.
           </p>
         </div>
 
