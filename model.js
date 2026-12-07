@@ -98,6 +98,7 @@ window.TheraModel = (function () {
     qualityMode: 'hd',
     cameraFacing: 'user',
     targetScale: 0.098,
+    recordSession: true,
     projectorMode: false,
     mirror: true,
     audioEnabled: true,
@@ -105,6 +106,16 @@ window.TheraModel = (function () {
 
     phase: 'idle',
     remainingSec: 60,
+
+    isRecording: false,
+    recordedVideo: {
+      url: null,
+      blob: null,
+      mimeType: '',
+      ext: 'webm',
+      sizeMb: '0.0',
+      filename: ''
+    },
 
     calibStepIndex: 1,
     calibHoldStart: 0,
@@ -224,6 +235,50 @@ window.TheraModel = (function () {
     }
   };
 
+  function clearRecordedVideo() {
+    if (state.recordedVideo && state.recordedVideo.url) {
+      try {
+        URL.revokeObjectURL(state.recordedVideo.url);
+      } catch (e) {}
+    }
+    state.isRecording = false;
+    state.recordedVideo = {
+      url: null,
+      blob: null,
+      mimeType: '',
+      ext: 'webm',
+      sizeMb: '0.0',
+      filename: ''
+    };
+  }
+
+  function setRecordedVideo(blob, mimeType) {
+    clearRecordedVideo();
+    if (!blob || blob.size === 0) return;
+
+    const ext = (mimeType && mimeType.toLowerCase().includes('mp4')) ? 'mp4' : 'webm';
+    const safePatient = (state.patientName || 'Paciente')
+      .trim()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'Paciente';
+
+    const now = new Date();
+    const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}h${String(now.getMinutes()).padStart(2, '0')}`;
+    const filename = `TheraPlay_${safePatient}_${stamp}.${ext}`;
+    const sizeMb = Math.max(0.1, blob.size / (1024 * 1024)).toFixed(1);
+
+    state.recordedVideo = {
+      url: URL.createObjectURL(blob),
+      blob,
+      mimeType: mimeType || blob.type || 'video/webm',
+      ext,
+      sizeMb,
+      filename
+    };
+  }
+
   function updateDrawRect(canvasW, canvasH, videoW, videoH) {
     const vw = videoW || 1280;
     const vh = videoH || 720;
@@ -305,7 +360,6 @@ window.TheraModel = (function () {
     return (Math.acos(cosTheta) * 180) / Math.PI;
   }
 
-  // Extrai Nariz (0) e Esterno (centro do tórax logo abaixo da linha biacromial)
   function getAxialSkeletonPoints(landmarks) {
     if (!landmarks || landmarks.length === 0) return null;
 
@@ -357,9 +411,6 @@ window.TheraModel = (function () {
     return { nose, headRollDeg, sternum, shoulderMid, shSpanNorm };
   }
 
-  // =========================================================================
-  // AVALIAÇÃO SEQUENCIAL EM 5 ETAPAS (1.NARIZ -> 2.ESTERNO -> 3.OMBROS -> 4.COTOVELOS -> 5.MÃOS)
-  // =========================================================================
   function evaluateSequentialCalibration(landmarks) {
     const stepMeta = CALIB_STEPS[state.calibStepIndex - 1] || CALIB_STEPS[0];
     const st = state.calibStatus;
@@ -388,7 +439,6 @@ window.TheraModel = (function () {
     let anchorPt = null;
     let hint = stepMeta.instruction;
 
-    // ETAPA 1: TRAVA CERVICAL NA REGIÃO DO NARIZ
     if (state.calibStepIndex === 1) {
       if (axial && axial.nose) {
         const noseCenteredX = Math.abs(axial.nose.normX - 0.5) <= 0.14;
@@ -407,10 +457,7 @@ window.TheraModel = (function () {
       } else {
         hint = 'Posicione o rosto de frente para a câmera.';
       }
-    }
-
-    // ETAPA 2: TRAVA TORÁCICA NA REGIÃO DO ESTERNO (PRUMO COM O NARIZ TRAVADO)
-    else if (state.calibStepIndex === 2) {
+    } else if (state.calibStepIndex === 2) {
       if (axial && axial.sternum) {
         const refNoseX = state.baseline.noseX || toScreenX(0.5);
         const plumbOffsetPx = Math.abs(axial.sternum.x - refNoseX);
@@ -430,10 +477,7 @@ window.TheraModel = (function () {
       } else {
         hint = 'Mostre os ombros e o tórax para rastrear o esterno.';
       }
-    }
-
-    // ETAPA 3: TRAVA NOS OMBROS (NIVELAMENTO DA CINTURA ESCAPULAR)
-    else if (state.calibStepIndex === 3) {
+    } else if (state.calibStepIndex === 3) {
       if (lShOk && rShOk) {
         const tilt = Math.abs(landmarks[11].y - landmarks[12].y);
         const levelOk = tilt <= shSpan * 0.14;
@@ -453,10 +497,7 @@ window.TheraModel = (function () {
       } else {
         hint = 'Mantenha os dois ombros visíveis dentro da silhueta.';
       }
-    }
-
-    // ETAPA 4: TRAVA NOS COTOVELOS (ABAIXO DOS OMBROS + FLEXÃO ~90°)
-    else if (state.calibStepIndex === 4) {
+    } else if (state.calibStepIndex === 4) {
       if (lShOk && rShOk && lElOk && rElOk && lWrOk && rWrOk) {
         const rSh = landmarks[12], rEl = landmarks[14], rWr = landmarks[16];
         const lSh = landmarks[11], lEl = landmarks[13], lWr = landmarks[15];
@@ -485,10 +526,7 @@ window.TheraModel = (function () {
       } else {
         hint = 'Enquadre ombros, cotovelos e antebraços na silhueta.';
       }
-    }
-
-    // ETAPA 5: TRAVA NAS MÃOS (ELEVADAS VERTICALMENTE ACIMA DOS COTOVELOS)
-    else if (state.calibStepIndex === 5) {
+    } else if (state.calibStepIndex === 5) {
       if (lElOk && rElOk && lWrOk && rWrOk) {
         const rEl = landmarks[14], rWr = landmarks[16];
         const lEl = landmarks[13], lWr = landmarks[15];
@@ -524,7 +562,6 @@ window.TheraModel = (function () {
     return { stepMeta, stepOk, anchorPt, hint };
   }
 
-  // Consolida a trava da etapa atual e avança para a próxima (retorna true quando todas as 5 concluírem)
   function commitCurrentCalibrationStep(landmarks) {
     const axial = landmarks ? getAxialSkeletonPoints(landmarks) : null;
     const step = state.calibStepIndex;
@@ -581,7 +618,6 @@ window.TheraModel = (function () {
     return false;
   }
 
-  // Fallback para "Iniciar Direto" pelo terapeuta
   function capturePosturalBaseline(methodLabel, canvasW, canvasH) {
     const lm = state.smoothedLandmarks;
     const axial = lm ? getAxialSkeletonPoints(lm) : null;
@@ -624,9 +660,6 @@ window.TheraModel = (function () {
     };
   }
 
-  // =========================================================================
-  // ANÁLISE POSTURAL CONTÍNUA DURANTE O JOGO TERAPÊUTICO
-  // =========================================================================
   function evaluateLivePosturalCompensations(landmarks) {
     if (!state.baseline.calibrated || !landmarks) {
       state.livePostureWarning = '';
@@ -640,7 +673,6 @@ window.TheraModel = (function () {
     const cd = state.postureAlertCooldowns;
     const warnings = [];
 
-    // 1. LATERALIDADE / INCLINAÇÃO DE CABEÇA (Nariz vs Vertical do Esterno)
     if (axial && axial.nose && axial.sternum) {
       const dxHead = Math.abs(axial.nose.x - axial.sternum.x);
       const dyHead = Math.max(35, axial.sternum.y - axial.nose.y);
@@ -657,7 +689,6 @@ window.TheraModel = (function () {
         warnings.push(`Inclinação lateral de cabeça (${effectiveHeadDeg}°)`);
       }
 
-      // 2. INCLINAÇÃO LATERAL DE TRONCO (Deslocamento horizontal do Esterno em relação à trava)
       const trunkShiftX = Math.abs(axial.sternum.x - state.baseline.sternumX);
       const trunkLatDeg = Math.round((Math.atan2(trunkShiftX, shWidth * 1.4) * 180) / Math.PI);
       if (trunkShiftX > shWidth * 0.17) {
@@ -669,7 +700,6 @@ window.TheraModel = (function () {
         warnings.push(`Inclinação lateral de tronco (${trunkLatDeg}°)`);
       }
 
-      // 3. COMPENSAÇÃO ANTERIOR DE TRONCO SENTADO (Aumento aparente da largura biacromial + queda esternal)
       if (isPointVisible(landmarks, 11, 0.48) && isPointVisible(landmarks, 12, 0.48)) {
         const liveShWidth = Math.abs(toScreenX(landmarks[11].x) - toScreenX(landmarks[12].x));
         const widthExpansionPct = Math.round(((liveShWidth - shWidth) / shWidth) * 100);
@@ -686,10 +716,9 @@ window.TheraModel = (function () {
       }
     }
 
-    // 4. COMPENSAÇÃO DE OMBROS (Elevação de trapézio acima da linha basal travada)
     if (isPointVisible(landmarks, 12, 0.48)) {
       const rShY = toScreenY(landmarks[12].y);
-      const elevR = state.baseline.rShoulderY - rShY; // Y menor = ombro subiu
+      const elevR = state.baseline.rShoulderY - rShY;
       if (elevR > shWidth * 0.15) {
         const pct = Math.round((elevR / shWidth) * 100);
         if (pct > pm.shoulderMaxElevPct) pm.shoulderMaxElevPct = pct;
@@ -714,7 +743,6 @@ window.TheraModel = (function () {
       }
     }
 
-    // 5. DESVIO DE MÃOS / PUNHOS (Antebraço vs Eixo Metacarpal Indicador/Mínimo)
     const checkWrist = (elIdx, wrIdx, idxFinger, pinkyIdx, side) => {
       if (!isPointVisible(landmarks, elIdx, 0.48) || !isPointVisible(landmarks, wrIdx, 0.48)) return;
       const hasIdx = isPointVisible(landmarks, idxFinger, 0.45);
@@ -749,7 +777,6 @@ window.TheraModel = (function () {
     state.livePostureWarning = warnings.length > 0 ? warnings[0] : '';
   }
 
-  // Registra o ângulo de extensão do cotovelo no momento exato em que o paciente toca o alvo
   function recordReachElbowAngle(side, landmarks) {
     if (!landmarks) return;
     const pm = state.metrics.posture;
@@ -763,6 +790,7 @@ window.TheraModel = (function () {
   }
 
   function resetSessionState() {
+    clearRecordedVideo();
     state.score = 0;
     state.targetCount = 0;
     state.particles = [];
@@ -864,6 +892,7 @@ window.TheraModel = (function () {
       `FPS Médio: ${avgFps} FPS (Mín: ${minFps} | Máx: ${maxFps})`,
       `Quedas < 30 FPS: ${state.perf.frameDropsBelow30}s | Quedas < 24 FPS: ${state.perf.frameDropsBelow24}s`,
       `Downgrade / Modo Eco Ativado: ${state.perf.ecoActivated ? 'SIM' : 'NÃO'}`,
+      `Gravação de Vídeo: ${state.recordedVideo.url ? `Ativa (${state.recordedVideo.ext.toUpperCase()} • ${state.recordedVideo.sizeMb} MB)` : 'Desativada'}`,
       `Qualidade Configurada: ${state.perf.configuredQuality}`,
       `Câmera Utilizada: ${state.perf.cameraFacingLabel}`,
       `Resolução Real da Câmera: ${state.perf.actualCameraRes}`,
@@ -1216,6 +1245,8 @@ ${posturalBlock}`;
     SESSION_CONFIGS,
     CALIB_STEPS,
     state,
+    clearRecordedVideo,
+    setRecordedVideo,
     updateDrawRect,
     toScreenX,
     toScreenY,
