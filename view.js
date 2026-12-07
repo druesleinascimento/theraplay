@@ -33,7 +33,7 @@ window.TheraView = (function () {
       };
       const mLink = document.createElement('link');
       mLink.rel = 'manifest';
-      mLink.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' }));
+      mLink.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'image/manifest+json' }));
       document.head.appendChild(mLink);
     } catch (e) {}
   })();
@@ -59,6 +59,14 @@ window.TheraView = (function () {
 
     document.getElementById('setupPostureBadge').textContent = cfg.badge;
     document.getElementById('calibSessionTitle').textContent = cfg.calibTitle;
+
+    const hintEl = document.getElementById('setupFocusHint');
+    if (hintEl) hintEl.textContent = cfg.focusHint || '';
+
+    const sizeBlock = document.getElementById('targetSizeBlock');
+    if (sizeBlock) {
+      sizeBlock.classList.toggle('hidden', cfg.showTargetSize === false);
+    }
 
     const listEl = document.getElementById('focusCardsList');
     listEl.innerHTML = cfg.focusOptions.map(opt => {
@@ -151,8 +159,22 @@ window.TheraView = (function () {
     const container = document.getElementById('calibBadgesRow');
     const titleEl = document.getElementById('calibSessionTitle');
     const st = model.state.calibStatus;
-    const activeIdx = model.state.calibStepIndex;
 
+    if (model.state.segmentMode === 'full_body') {
+      if (titleEl) {
+        titleEl.textContent = 'Rastreio Básico: Cabeça, Tronco e Membros';
+      }
+      container.innerHTML = model.CALIB_STEPS_FULL.map(step => {
+        const isDone = Boolean(st[step.key]);
+        if (isDone) {
+          return `<span class="px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold bg-emerald-500/25 border-emerald-400 text-emerald-200 flex items-center gap-1"><span>✓</span><span>${step.shortLabel}</span></span>`;
+        }
+        return `<span class="px-2.5 py-0.5 rounded-lg border text-[11px] font-bold bg-amber-500/20 border-amber-400/70 text-amber-200 flex items-center gap-1"><span>●</span><span>${step.shortLabel}</span></span>`;
+      }).join('');
+      return;
+    }
+
+    const activeIdx = model.state.calibStepIndex;
     const currentMeta = model.CALIB_STEPS[activeIdx - 1];
     if (titleEl && currentMeta) {
       titleEl.textContent = currentMeta.title;
@@ -198,10 +220,22 @@ window.TheraView = (function () {
       recBadge.classList.toggle('hidden', !state.isRecording);
     }
 
-    const t = state.target;
     const limbBadge = document.getElementById('hudLimbBadge');
     const promptEl = document.getElementById('hudPrompt');
 
+    if (state.segmentMode === 'full_body' && state.zoneChallenge) {
+      const zc = state.zoneChallenge;
+      if (promptEl) promptEl.textContent = zc.promptText;
+      if (limbBadge) {
+        limbBadge.textContent = zc.safeSide === 'left' ? 'ZONA: ESQUERDA' : 'ZONA: DIREITA';
+        limbBadge.className = zc.safeSide === 'left'
+          ? 'px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-sky-500/25 border border-sky-400 text-sky-200'
+          : 'px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-500/25 border border-emerald-400 text-emerald-200';
+      }
+      return;
+    }
+
+    const t = state.target;
     if (t) {
       if (promptEl && t.promptText) promptEl.textContent = t.promptText;
       if (limbBadge) {
@@ -251,6 +285,90 @@ window.TheraView = (function () {
       return canvasEl.captureStream(fps);
     }
     return null;
+  }
+
+  // Rastreio visual básico de Corpo Inteiro (Cabeça, Tronco e Membros)
+  function drawBasicFullBodySkeleton(model, landmarks) {
+    if (!ctx || !landmarks) return;
+
+    const conns = [
+      [11, 12], [11, 23], [12, 24], [23, 24], // Tronco
+      [11, 13], [13, 15], [12, 14], [14, 16], // Membros Superiores
+      [23, 25], [25, 27], [24, 26], [26, 28]  // Membros Inferiores
+    ];
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(134, 239, 172, 0.85)';
+    ctx.lineWidth = model.state.projectorMode ? 4.5 : 3.2;
+
+    conns.forEach(([a, b]) => {
+      const lmA = landmarks[a], lmB = landmarks[b];
+      if (lmA && lmB && lmA.visibility > 0.40 && lmB.visibility > 0.40) {
+        ctx.beginPath();
+        ctx.moveTo(model.toScreenX(lmA.x), model.toScreenY(lmA.y));
+        ctx.lineTo(model.toScreenX(lmB.x), model.toScreenY(lmB.y));
+        ctx.stroke();
+      }
+    });
+
+    // Cabeça
+    if (model.isPointVisible(landmarks, 0, 0.42)) {
+      const hx = model.toScreenX(landmarks[0].x);
+      const hy = model.toScreenY(landmarks[0].y);
+      ctx.beginPath();
+      ctx.arc(hx, hy, 12, 0, Math.PI * 2);
+      ctx.fillStyle = '#fde047';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+    }
+
+    // Articulações principais (ombros, punhos, quadris, joelhos, tornozelos)
+    [11, 12, 15, 16, 23, 24, 25, 26, 27, 28].forEach(idx => {
+      const lm = landmarks[idx];
+      if (lm && lm.visibility > 0.40) {
+        ctx.beginPath();
+        ctx.arc(model.toScreenX(lm.x), model.toScreenY(lm.y), 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = (idx === 15 || idx === 16 || idx === 27 || idx === 28) ? '#38bdf8' : '#22c55e';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+    });
+
+    // Centro Corporal (Referência para Zona Segura)
+    const fb = model.getBasicFullBodyMetrics(landmarks);
+    if (fb && fb.corePoints.length > 0) {
+      const zc = model.state.zoneChallenge;
+      const inSafe = zc && zc.inSafeZone;
+
+      ctx.beginPath();
+      ctx.arc(fb.centerX, fb.centerY, 13, 0, Math.PI * 2);
+      ctx.fillStyle = inSafe ? '#22c55e' : '#ef4444';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+
+      // Anel de progresso de estabilização na área segura
+      if (zc && inSafe && zc.holdProgress > 0) {
+        ctx.beginPath();
+        ctx.arc(
+          fb.centerX,
+          fb.centerY,
+          24,
+          -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * zc.holdProgress
+        );
+        ctx.strokeStyle = '#4ade80';
+        ctx.lineWidth = 5;
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
   }
 
   function drawGuideZone(x, y, r, title, subtitle, isActive, isDone) {
@@ -505,7 +623,6 @@ window.TheraView = (function () {
     }
   }
 
-  // Selo clínico discreto gravado diretamente no vídeo para revisão terapêutica
   function drawClinicalVideoWatermark(state, w, h) {
     if (!state.isRecording) return;
     const patient = (state.patientName && state.patientName.trim()) ? state.patientName.trim() : 'Paciente';
@@ -536,6 +653,62 @@ window.TheraView = (function () {
     ctx.restore();
   }
 
+  // Renderização da metade vermelha vs. metade segura (Corpo Inteiro)
+  function drawRedHalfArenaOverlay(zc, w, h, projectorMode) {
+    if (!zc) return;
+    const midX = w / 2;
+    const dangerX = zc.dangerScreenHalf === 'left' ? 0 : midX;
+    const safeX = zc.safeScreenHalf === 'left' ? 0 : midX;
+
+    ctx.save();
+
+    // Metade Vermelha (Zona de Alerta)
+    ctx.fillStyle = projectorMode ? 'rgba(220, 38, 38, 0.62)' : 'rgba(220, 38, 38, 0.46)';
+    ctx.fillRect(dangerX, 0, midX, h);
+
+    ctx.strokeStyle = 'rgba(248, 113, 113, 0.90)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(dangerX + 2, 2, midX - 4, h - 4);
+
+    // Metade Segura (Verde sutil)
+    ctx.fillStyle = zc.inSafeZone
+      ? 'rgba(34, 197, 94, 0.28)'
+      : 'rgba(22, 163, 74, 0.12)';
+    ctx.fillRect(safeX, 0, midX, h);
+
+    // Linha divisória central
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath();
+    ctx.moveTo(midX, 0);
+    ctx.lineTo(midX, h);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Rótulo na Metade Vermelha
+    const dangerCenterX = dangerX + midX / 2;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.font = '900 18px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('⛔ ZONA VERMELHA', dangerCenterX, h * 0.24);
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.fillStyle = '#fecaca';
+    ctx.fillText('SAIA DESTE LADO!', dangerCenterX, h * 0.24 + 22);
+
+    // Rótulo na Área Segura
+    const safeCenterX = safeX + midX / 2;
+    const arrow = zc.safeScreenHalf === 'right' ? '→' : '←';
+    ctx.fillStyle = '#bbf7d0';
+    ctx.font = '900 18px system-ui, sans-serif';
+    ctx.fillText(`✓ ÁREA SEGURA ${arrow}`, safeCenterX, h * 0.24);
+    ctx.font = '800 13px system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(zc.safeLabel, safeCenterX, h * 0.24 + 22);
+
+    ctx.restore();
+  }
+
   function renderArenaFrame(model, videoEl, personDetected, onEffectorTick) {
     if (!ctx) return;
     const st = model.state;
@@ -558,142 +731,174 @@ window.TheraView = (function () {
       ctx.fillRect(0, 0, w, h);
     }
 
-    ctx.fillStyle = st.projectorMode ? 'rgba(2, 20, 10, 0.48)' : 'rgba(5, 46, 22, 0.16)';
+    ctx.fillStyle = st.projectorMode ? 'rgba(2, 20, 10, 0.42)' : 'rgba(5, 46, 22, 0.14)';
     ctx.fillRect(0, 0, w, h);
 
     const landmarks = st.smoothedLandmarks;
 
+    // FASE DE CALIBRAÇÃO
     if (st.phase === 'calibrating') {
+      if (st.segmentMode === 'full_body') {
+        ctx.save();
+        ctx.strokeStyle = st.calibStatus.currentStepOk ? '#4ade80' : '#facc15';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 8]);
+        ctx.strokeRect(w * 0.18, h * 0.16, w * 0.64, h * 0.76);
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        if (personDetected) drawBasicFullBodySkeleton(model, landmarks);
+        return;
+      }
+
       drawReferenceSilhouette(model, w, h);
       if (personDetected) drawSkeleton(model, landmarks, true);
       return;
     }
 
-    const t = st.target;
+    // FASE DE JOGO: CORPO INTEIRO (METADE VERMELHA VS. ÁREA SEGURA)
+    if (st.segmentMode === 'full_body') {
+      drawRedHalfArenaOverlay(st.zoneChallenge, w, h, st.projectorMode);
 
-    if (personDetected) {
-      const axisX = model.getBodyAxisX(landmarks, w);
+      if (personDetected) {
+        drawBasicFullBodySkeleton(model, landmarks);
+      } else {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.fillRect(w / 2 - 175, h - 62, 350, 36);
+        ctx.fillStyle = '#fde047';
+        ctx.font = 'bold 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Retorne ao campo de visão da câmera', w / 2, h - 40);
+      }
+    } else {
+      // FASE DE JOGO: MEMBROS SUPERIORES (ALVOS)
+      const t = st.target;
 
-      if (st.focusMode === 'midline') {
-        ctx.save();
-        ctx.setLineDash([10, 8]);
-        ctx.strokeStyle = st.projectorMode ? 'rgba(250, 204, 21, 0.8)' : 'rgba(250, 204, 21, 0.52)';
-        ctx.lineWidth = st.projectorMode ? 3.5 : 2.5;
-        ctx.beginPath();
-        ctx.moveTo(axisX, 64);
-        ctx.lineTo(axisX, h - 16);
-        ctx.stroke();
-        ctx.restore();
+      if (personDetected) {
+        const axisX = model.getBodyAxisX(landmarks, w);
+
+        if (st.focusMode === 'midline') {
+          ctx.save();
+          ctx.setLineDash([10, 8]);
+          ctx.strokeStyle = st.projectorMode ? 'rgba(250, 204, 21, 0.8)' : 'rgba(250, 204, 21, 0.52)';
+          ctx.lineWidth = st.projectorMode ? 3.5 : 2.5;
+          ctx.beginPath();
+          ctx.moveTo(axisX, 64);
+          ctx.lineTo(axisX, h - 16);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        drawSkeleton(model, landmarks, false);
+
+        const effectors = model.getActiveEffectors(landmarks);
+        const baseMarkerR = st.projectorMode ? 15 : 11;
+        const hitPad = st.projectorMode ? 18 : 14;
+
+        effectors.forEach(eff => {
+          const isLockedActiveLimb = t && (!t.requiredSide || eff.side === t.requiredSide);
+          const r = isLockedActiveLimb && t.requiredSide ? baseMarkerR + 4 : baseMarkerR;
+
+          ctx.beginPath();
+          ctx.arc(eff.x, eff.y, r, 0, Math.PI * 2);
+
+          if (isLockedActiveLimb) {
+            ctx.fillStyle = eff.side === 'left' ? '#0ea5e9' : '#22c55e';
+            ctx.globalAlpha = 1;
+          } else {
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+            ctx.globalAlpha = 0.65;
+          }
+          ctx.fill();
+          ctx.lineWidth = isLockedActiveLimb ? 3.5 : 2;
+          ctx.strokeStyle = isLockedActiveLimb ? '#ffffff' : 'rgba(255,255,255,0.4)';
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+
+          if (onEffectorTick) onEffectorTick(eff, axisX, hitPad);
+        });
+      } else {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.fillRect(w / 2 - 175, h - 62, 350, 36);
+        ctx.fillStyle = '#fde047';
+        ctx.font = 'bold 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Retorne ao campo de visão da câmera', w / 2, h - 40);
       }
 
-      drawSkeleton(model, landmarks, false);
+      if (t) {
+        const isLeftLocked = t.requiredSide === 'left';
+        t.pulse = (t.pulse + 0.09) % (Math.PI * 2);
+        const outerR = t.r + Math.sin(t.pulse) * 5;
 
-      const effectors = model.getActiveEffectors(landmarks);
-      const baseMarkerR = st.projectorMode ? 15 : 11;
-      const hitPad = st.projectorMode ? 18 : 14;
-
-      effectors.forEach(eff => {
-        const isLockedActiveLimb = t && (!t.requiredSide || eff.side === t.requiredSide);
-        const r = isLockedActiveLimb && t.requiredSide ? baseMarkerR + 4 : baseMarkerR;
+        const haloFill = isLeftLocked ? 'rgba(14, 165, 233, 0.32)' : 'rgba(34, 197, 94, 0.28)';
+        const coreFill = isLeftLocked ? '#0284c7' : '#16a34a';
+        const strokeCol = isLeftLocked ? '#e0f2fe' : '#dcfce7';
 
         ctx.beginPath();
-        ctx.arc(eff.x, eff.y, r, 0, Math.PI * 2);
-
-        if (isLockedActiveLimb) {
-          ctx.fillStyle = eff.side === 'left' ? '#0ea5e9' : '#22c55e';
-          ctx.globalAlpha = 1;
-        } else {
-          ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
-          ctx.globalAlpha = 0.65;
-        }
+        ctx.arc(t.x, t.y, outerR + (st.projectorMode ? 10 : 7), 0, Math.PI * 2);
+        ctx.fillStyle = haloFill;
         ctx.fill();
-        ctx.lineWidth = isLockedActiveLimb ? 3.5 : 2;
-        ctx.strokeStyle = isLockedActiveLimb ? '#ffffff' : 'rgba(255,255,255,0.4)';
+
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+        ctx.fillStyle = coreFill;
+        ctx.fill();
+        ctx.lineWidth = st.projectorMode ? 5 : 3.5;
+        ctx.strokeStyle = strokeCol;
         ctx.stroke();
-        ctx.globalAlpha = 1;
 
-        if (onEffectorTick) onEffectorTick(eff, axisX, hitPad);
-      });
-    } else {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-      ctx.fillRect(w / 2 - 175, h - 62, 350, 36);
-      ctx.fillStyle = '#fde047';
-      ctx.font = 'bold 13px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Retorne ao campo de visão da câmera', w / 2, h - 40);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `900 ${Math.max(10, Math.round(t.r * 0.35))}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(t.label, t.x, t.y);
+        ctx.textBaseline = 'alphabetic';
+      }
+
+      const now = performance.now();
+      if (st.wrongLimbBanner && now < st.wrongLimbBanner.until) {
+        const boxW = Math.min(w - 32, 360);
+        const boxX = (w - boxW) / 2;
+        const boxY = h - 86;
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(159, 18, 57, 0.94)';
+        ctx.strokeStyle = '#fda4af';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, 44, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 15px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`⚠ ${st.wrongLimbBanner.text}`, w / 2, boxY + 27);
+        ctx.restore();
+      } else if (st.livePostureWarning) {
+        const boxW = Math.min(w - 32, 430);
+        const boxX = (w - boxW) / 2;
+        const boxY = h - 82;
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(146, 64, 14, 0.92)';
+        ctx.strokeStyle = '#fcd34d';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, 38, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fef3c7';
+        ctx.font = '800 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`⚠ ${st.livePostureWarning}`, w / 2, boxY + 24);
+        ctx.restore();
+      }
     }
 
-    if (t) {
-      const isLeftLocked = t.requiredSide === 'left';
-      t.pulse = (t.pulse + 0.09) % (Math.PI * 2);
-      const outerR = t.r + Math.sin(t.pulse) * 5;
-
-      const haloFill = isLeftLocked ? 'rgba(14, 165, 233, 0.32)' : 'rgba(34, 197, 94, 0.28)';
-      const coreFill = isLeftLocked ? '#0284c7' : '#16a34a';
-      const strokeCol = isLeftLocked ? '#e0f2fe' : '#dcfce7';
-
-      ctx.beginPath();
-      ctx.arc(t.x, t.y, outerR + (st.projectorMode ? 10 : 7), 0, Math.PI * 2);
-      ctx.fillStyle = haloFill;
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
-      ctx.fillStyle = coreFill;
-      ctx.fill();
-      ctx.lineWidth = st.projectorMode ? 5 : 3.5;
-      ctx.strokeStyle = strokeCol;
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `900 ${Math.max(10, Math.round(t.r * 0.35))}px system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(t.label, t.x, t.y);
-      ctx.textBaseline = 'alphabetic';
-    }
-
-    const now = performance.now();
-    if (st.wrongLimbBanner && now < st.wrongLimbBanner.until) {
-      const boxW = Math.min(w - 32, 360);
-      const boxX = (w - boxW) / 2;
-      const boxY = h - 86;
-
-      ctx.save();
-      ctx.fillStyle = 'rgba(159, 18, 57, 0.94)';
-      ctx.strokeStyle = '#fda4af';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.roundRect(boxX, boxY, boxW, 44, 14);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '900 15px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`⚠ ${st.wrongLimbBanner.text}`, w / 2, boxY + 27);
-      ctx.restore();
-    } else if (st.livePostureWarning) {
-      const boxW = Math.min(w - 32, 430);
-      const boxX = (w - boxW) / 2;
-      const boxY = h - 82;
-
-      ctx.save();
-      ctx.fillStyle = 'rgba(146, 64, 14, 0.92)';
-      ctx.strokeStyle = '#fcd34d';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(boxX, boxY, boxW, 38, 12);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#fef3c7';
-      ctx.font = '800 13px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`⚠ ${st.livePostureWarning}`, w / 2, boxY + 24);
-      ctx.restore();
-    }
-
+    // EFEITOS VISUAIS COMPARTILHADOS (ONDAS, PARTÍCULAS, TEXTO FLUTUANTE E SELO DE VÍDEO)
     st.shockwaves = st.shockwaves.filter(sw => sw.alpha > 0.05);
     st.shockwaves.forEach(sw => {
       sw.r += 4.5;
@@ -726,7 +931,7 @@ window.TheraView = (function () {
       ft.y -= 1.1;
       ft.alpha *= 0.95;
       ctx.globalAlpha = ft.alpha;
-      ctx.font = st.projectorMode ? 'bold 18px system-ui, sans-serif' : 'bold 14px system-ui, sans-serif';
+      ctx.font = st.projectorMode ? 'bold 18px system-ui, sans-serif' : 'bold 15px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, ft.x, ft.y);
@@ -744,11 +949,14 @@ window.TheraView = (function () {
     document.getElementById('statMidline').textContent = reportData.extraValue;
     document.getElementById('reportTextArea').value = reportData.reportText;
 
+    const leftName = reportData.sideLabelLeft || 'Mão Esquerda';
+    const rightName = reportData.sideLabelRight || 'Mão Direita';
+
     const total = reportData.hitsLeft + reportData.hitsRight;
     const leftPct = total > 0 ? Math.round((reportData.hitsLeft / total) * 100) : 50;
     const rightPct = total > 0 ? (100 - leftPct) : 50;
-    document.getElementById('symmetryLabelLeft').textContent = `Mão Esquerda: ${reportData.hitsLeft} (${leftPct}%)`;
-    document.getElementById('symmetryLabelRight').textContent = `Mão Direita: ${reportData.hitsRight} (${rightPct}%)`;
+    document.getElementById('symmetryLabelLeft').textContent = `${leftName}: ${reportData.hitsLeft} (${leftPct}%)`;
+    document.getElementById('symmetryLabelRight').textContent = `${rightName}: ${reportData.hitsRight} (${rightPct}%)`;
     document.getElementById('symmetryBarLeft').style.width = `${leftPct}%`;
     document.getElementById('symmetryBarRight').style.width = `${rightPct}%`;
 
