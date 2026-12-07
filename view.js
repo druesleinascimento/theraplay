@@ -116,6 +116,10 @@ window.TheraView = (function () {
     if (qualLbl) {
       qualLbl.textContent = state.qualityMode === 'hd' ? 'HD Nítido (720p)' : 'Equilibrado (480p)';
     }
+    const recChk = document.getElementById('chkRecordSession');
+    if (recChk) {
+      recChk.checked = Boolean(state.recordSession);
+    }
   }
 
   function updateLoadingUi(title, stepText, percent) {
@@ -143,7 +147,6 @@ window.TheraView = (function () {
     }
   }
 
-  // Renderiza os 5 passos sequenciais no HUD de calibração
   function renderCalibrationBadges(model) {
     const container = document.getElementById('calibBadgesRow');
     const titleEl = document.getElementById('calibSessionTitle');
@@ -165,7 +168,7 @@ window.TheraView = (function () {
       if (isCurrent) {
         return `<span class="px-2.5 py-0.5 rounded-lg border text-[11px] font-black bg-amber-500/25 border-amber-400 text-amber-200 flex items-center gap-1 animate-pulse"><span>●</span><span>${step.shortLabel}</span></span>`;
       }
-      return `<span class="px-2 py-0.5 rounded-lg border text-[11px] font-semibold bg-slate-900/80 border-slate-700 text-slate-400 flex items-center gap-1"><span>○</span><span>${step.shortLabel}</span></span>`;
+      return `<span class="px-2.5 py-0.5 rounded-lg border text-[11px] font-semibold bg-slate-900/80 border-slate-700 text-slate-400 flex items-center gap-1"><span>○</span><span>${step.shortLabel}</span></span>`;
     }).join('');
   }
 
@@ -189,6 +192,11 @@ window.TheraView = (function () {
     document.getElementById('hudScore').textContent = state.score;
     document.getElementById('hudFps').textContent = state.currentFps;
     document.getElementById('hudEcoBadge').classList.toggle('hidden', !state.ecoThrottle);
+
+    const recBadge = document.getElementById('hudRecBadge');
+    if (recBadge) {
+      recBadge.classList.toggle('hidden', !state.isRecording);
+    }
 
     const t = state.target;
     const limbBadge = document.getElementById('hudLimbBadge');
@@ -238,9 +246,13 @@ window.TheraView = (function () {
     return { w: canvasEl.width, h: canvasEl.height };
   }
 
-  // =========================================================================
-  // SILHUETA ANATÔMICA DE REFERÊNCIA + MARCADORES POR ETAPA
-  // =========================================================================
+  function getCanvasStream(fps = 30) {
+    if (canvasEl && typeof canvasEl.captureStream === 'function') {
+      return canvasEl.captureStream(fps);
+    }
+    return null;
+  }
+
   function drawGuideZone(x, y, r, title, subtitle, isActive, isDone) {
     ctx.save();
     const strokeColor = isDone ? '#4ade80' : (isActive ? '#facc15' : 'rgba(148, 163, 184, 0.55)');
@@ -282,7 +294,7 @@ window.TheraView = (function () {
     const neckY = h * 0.45;
     const shoulderY = h * 0.50;
     const sternumY = h * 0.57;
-    const elbowY = h * 0.60; // Cotovelos ligeiramente abaixo da linha dos ombros
+    const elbowY = h * 0.60;
     const wristY = h * 0.32;
     const handY = h * 0.25;
 
@@ -290,12 +302,9 @@ window.TheraView = (function () {
     const headRy = h * 0.11;
 
     ctx.save();
-
-    // 1. Contorno translúcido da silhueta completa (cabeça, tronco e membros superiores em 90°)
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Cabeça e pescoço (Etapa 1)
     ctx.beginPath();
     ctx.ellipse(cx, noseY - h * 0.01, headRx, headRy, 0, 0, Math.PI * 2);
     ctx.fillStyle = st.cervical ? 'rgba(34, 197, 94, 0.14)' : (step === 1 ? 'rgba(250, 204, 21, 0.16)' : 'rgba(148, 163, 184, 0.08)');
@@ -304,7 +313,6 @@ window.TheraView = (function () {
     ctx.strokeStyle = st.cervical ? '#4ade80' : (step === 1 ? '#facc15' : 'rgba(203, 213, 225, 0.45)');
     ctx.stroke();
 
-    // Tronco / Tórax (Etapa 2 e 3)
     const torsoHighlight = st.thoracic && st.shoulders;
     const torsoActive = step === 2 || step === 3;
     ctx.beginPath();
@@ -321,15 +329,12 @@ window.TheraView = (function () {
     ctx.strokeStyle = torsoHighlight ? '#4ade80' : (torsoActive ? '#facc15' : 'rgba(203, 213, 225, 0.42)');
     ctx.stroke();
 
-    // Braços e Antebraços em 90° (Etapa 4 e 5)
     const armsHighlight = st.elbows && st.hands;
     const armsActive = step === 4 || step === 5;
     ctx.beginPath();
-    // Braço Direito -> Cotovelo -> Mão
     ctx.moveTo(rShX, shoulderY);
     ctx.lineTo(rElX, elbowY);
     ctx.lineTo(rElX, wristY);
-    // Braço Esquerdo -> Cotovelo -> Mão
     ctx.moveTo(lShX, shoulderY);
     ctx.lineTo(lElX, elbowY);
     ctx.lineTo(lElX, wristY);
@@ -341,7 +346,6 @@ window.TheraView = (function () {
     ctx.strokeStyle = armsHighlight ? '#4ade80' : (armsActive ? '#facc15' : 'rgba(203, 213, 225, 0.42)');
     ctx.stroke();
 
-    // Palmas das mãos abertas no topo (Etapa 5)
     [rElX, lElX].forEach(hx => {
       ctx.beginPath();
       ctx.ellipse(hx, handY, headRx * 0.34, headRy * 0.48, 0, 0, Math.PI * 2);
@@ -351,7 +355,6 @@ window.TheraView = (function () {
       ctx.stroke();
     });
 
-    // Linha do Eixo Axial (Nariz <-> Esterno)
     ctx.setLineDash([5, 4]);
     ctx.lineWidth = (step === 1 || step === 2) ? 3.2 : 2.2;
     ctx.strokeStyle = (st.cervical && st.thoracic) ? '#4ade80' : ((step === 1 || step === 2) ? '#facc15' : 'rgba(148, 163, 184, 0.5)');
@@ -362,7 +365,6 @@ window.TheraView = (function () {
     ctx.setLineDash([]);
     ctx.restore();
 
-    // Zonas de bloqueio numeradas (1 a 5)
     drawGuideZone(cx, noseY, 26, '1. NARIZ', 'Cervical', step === 1, st.cervical);
     drawGuideZone(cx, sternumY, 30, '2. ESTERNO', 'Torácica', step === 2, st.thoracic);
 
@@ -375,7 +377,6 @@ window.TheraView = (function () {
     drawGuideZone(rElX, handY, 32, '5. MÃO DIR.', 'Vertical', step === 5, st.hands);
     drawGuideZone(lElX, handY, 32, '5. MÃO ESQ.', 'Vertical', step === 5, st.hands);
 
-    // Desenha os pinos já travados das etapas concluídas
     const b = model.state.baseline;
     ctx.save();
     ctx.fillStyle = '#22c55e';
@@ -409,7 +410,6 @@ window.TheraView = (function () {
     const st = model.state;
     const conns = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16]];
 
-    // Cadeia articular dos membros superiores
     ctx.strokeStyle = isCalibration
       ? (st.calibStatus.currentStepOk ? 'rgba(74, 222, 128, 0.92)' : 'rgba(251, 191, 36, 0.85)')
       : (st.projectorMode ? 'rgba(163, 230, 53, 0.85)' : 'rgba(134, 239, 172, 0.65)');
@@ -425,7 +425,6 @@ window.TheraView = (function () {
       }
     });
 
-    // Eixo Axial ao vivo: Nariz <-> Esterno
     const axial = model.getAxialSkeletonPoints(landmarks);
     if (axial && axial.nose && axial.sternum) {
       const axialOk = !st.livePostureWarning;
@@ -455,7 +454,6 @@ window.TheraView = (function () {
       ctx.restore();
     }
 
-    // Durante o jogo, exibe os pinos-âncora travados (Nariz, Esterno, Ombros) para comparação visual
     if (!isCalibration && st.baseline.calibrated) {
       const b = st.baseline;
       ctx.save();
@@ -505,6 +503,37 @@ window.TheraView = (function () {
         }
       });
     }
+  }
+
+  // Selo clínico discreto gravado diretamente no vídeo para revisão terapêutica
+  function drawClinicalVideoWatermark(state, w, h) {
+    if (!state.isRecording) return;
+    const patient = (state.patientName && state.patientName.trim()) ? state.patientName.trim() : 'Paciente';
+    const stampText = `TheraPlay • ${patient} • Tempo: ${formatTime(state.remainingSec)} • Acertos: ${state.score}`;
+
+    ctx.save();
+    ctx.font = '700 11px system-ui, sans-serif';
+    const textW = ctx.measureText(stampText).width;
+    const boxW = textW + 28;
+    const boxH = 24;
+    const boxX = 12;
+    const boxY = h - boxH - 12;
+
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(boxX + 11, boxY + boxH / 2, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#f43f5e';
+    ctx.fill();
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stampText, boxX + 20, boxY + boxH / 2);
+    ctx.restore();
   }
 
   function renderArenaFrame(model, videoEl, personDetected, onEffectorTick) {
@@ -628,7 +657,7 @@ window.TheraView = (function () {
     if (st.wrongLimbBanner && now < st.wrongLimbBanner.until) {
       const boxW = Math.min(w - 32, 360);
       const boxX = (w - boxW) / 2;
-      const boxY = h - 72;
+      const boxY = h - 86;
 
       ctx.save();
       ctx.fillStyle = 'rgba(159, 18, 57, 0.94)';
@@ -647,7 +676,7 @@ window.TheraView = (function () {
     } else if (st.livePostureWarning) {
       const boxW = Math.min(w - 32, 430);
       const boxX = (w - boxW) / 2;
-      const boxY = h - 66;
+      const boxY = h - 82;
 
       ctx.save();
       ctx.fillStyle = 'rgba(146, 64, 14, 0.92)';
@@ -703,9 +732,11 @@ window.TheraView = (function () {
       ctx.fillText(ft.text, ft.x, ft.y);
     });
     ctx.globalAlpha = 1;
+
+    drawClinicalVideoWatermark(st, w, h);
   }
 
-  function renderReportScreen(reportData) {
+  function renderReportScreen(reportData, recordedVideo) {
     document.getElementById('statHits').textContent = reportData.score;
     document.getElementById('statAvgReaction').textContent = reportData.avgAll ? `${reportData.avgAll} ms` : '--';
     document.getElementById('statSymmetry').textContent = reportData.totalSideHits ? `${reportData.symmetryPct}%` : '--';
@@ -720,6 +751,31 @@ window.TheraView = (function () {
     document.getElementById('symmetryLabelRight').textContent = `Mão Direita: ${reportData.hitsRight} (${rightPct}%)`;
     document.getElementById('symmetryBarLeft').style.width = `${leftPct}%`;
     document.getElementById('symmetryBarRight').style.width = `${rightPct}%`;
+
+    const videoCard = document.getElementById('videoExportCard');
+    const previewWrap = document.getElementById('videoPreviewWrapper');
+    const player = document.getElementById('recordedVideoPlayer');
+    const previewBtn = document.getElementById('btnToggleVideoPreview');
+
+    if (previewWrap) previewWrap.classList.add('hidden');
+    if (previewBtn) previewBtn.textContent = 'Assistir Vídeo';
+
+    if (videoCard && recordedVideo && recordedVideo.url) {
+      videoCard.classList.remove('hidden');
+      const metaEl = document.getElementById('videoExportMeta');
+      if (metaEl) {
+        metaEl.textContent = `${recordedVideo.filename} • Formato ${recordedVideo.ext.toUpperCase()} (${recordedVideo.sizeMb} MB)`;
+      }
+      if (player) {
+        player.src = recordedVideo.url;
+      }
+    } else if (videoCard) {
+      videoCard.classList.add('hidden');
+      if (player) {
+        player.removeAttribute('src');
+        player.load();
+      }
+    }
   }
 
   function renderPerfModal(summary) {
@@ -844,6 +900,7 @@ window.TheraView = (function () {
     applyProjectorHudStyle,
     resizeCanvas,
     getCanvasDimensions,
+    getCanvasStream,
     renderArenaFrame,
     renderReportScreen,
     renderPerfModal,
