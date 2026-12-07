@@ -591,8 +591,8 @@
         modelComplexity: 1,
         smoothLandmarks: true,
         enableSegmentation: false,
-        minDetectionConfidence: 0.55,
-        minTrackingConfidence: 0.55
+        minDetectionConfidence: 0.50,
+        minTrackingConfidence: 0.50
       });
       poseInstance.onResults((results) => {
         if (Model.state.phase !== 'calibrating' && Model.state.phase !== 'playing') return;
@@ -672,7 +672,7 @@
 
       Model.state.perf.actualCameraRes = `${videoEl.videoWidth}×${videoEl.videoHeight}`;
 
-      View.updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Preparando bloqueio postural em 5 etapas...', 82);
+      View.updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Preparando rastreio...', 82);
       await ensureMediaPipeReady();
       if (cancelRequested) {
         isStartingArena = false;
@@ -680,7 +680,7 @@
         return;
       }
 
-      View.updateLoadingUi('Sensor Pronto!', 'Iniciando bloqueio postural por etapas...', 100);
+      View.updateLoadingUi('Sensor Pronto!', 'Iniciando enquadramento...', 100);
       setTimeout(() => {
         isStartingArena = false;
         View.setLoadingVisible(false);
@@ -697,7 +697,7 @@
   }
 
   // =========================================================================
-  // FASE 1: BLOQUEIO SEQUENCIAL EM 5 ETAPAS
+  // FASE 1: CALIBRAÇÃO (5 ETAPAS MMSS OU RASTREIO BÁSICO CORPO INTEIRO)
   // =========================================================================
   function beginCalibrationPhase() {
     const st = Model.state;
@@ -712,9 +712,14 @@
       shoulders: false,
       elbows: false,
       hands: false,
+      head: false,
+      trunk: false,
+      limbs: false,
       currentStepOk: false,
       allRequiredOk: false,
-      hint: Model.CALIB_STEPS[0].instruction
+      hint: st.segmentMode === 'full_body'
+        ? 'Posicione o paciente mostrando cabeça, tronco e membros.'
+        : Model.CALIB_STEPS[0].instruction
     };
     st.baseline.calibrated = false;
 
@@ -722,7 +727,7 @@
     updateFullscreenDockUi();
     View.setArenaHudMode('calibrating');
     View.renderCalibrationBadges(Model);
-    View.updateCalibrationProgress(0, Model.CALIB_STEPS[0].instruction, false);
+    View.updateCalibrationProgress(0, st.calibStatus.hint, false);
 
     requestAnimationFrame(() => {
       View.resizeCanvas(Model, videoEl);
@@ -734,7 +739,7 @@
   }
 
   // =========================================================================
-  // FASE 2: JOGO COM GRAVAÇÃO E MONITORAMENTO POSTURAL CONTÍNUO
+  // FASE 2: JOGO COM GRAVAÇÃO E MONITORAMENTO CONTÍNUO
   // =========================================================================
   function unlockAndStartGameplay() {
     const st = Model.state;
@@ -863,10 +868,37 @@
     const landmarks = st.smoothedLandmarks;
     const personDetected = !!(landmarks && landmarks.length > 0 && (now - st.lastAiUpdateTime < 1500));
 
+    // CALIBRAÇÃO
     if (st.phase === 'calibrating') {
       const evalRes = Model.evaluateSequentialCalibration(personDetected ? landmarks : null);
       View.renderArenaFrame(Model, videoEl, personDetected, null);
 
+      // Calibração rápida de Corpo Inteiro (Cabeça, Tronco e Membros simultâneos)
+      if (st.segmentMode === 'full_body') {
+        View.renderCalibrationBadges(Model);
+        if (evalRes.stepOk) {
+          if (st.calibHoldStart === 0) st.calibHoldStart = now;
+          const heldMs = now - st.calibHoldStart;
+          const pct = Math.min(100, Math.round((heldMs / 750) * 100));
+          View.updateCalibrationProgress(pct, evalRes.hint, true);
+
+          if (heldMs >= 750) {
+            const dim = View.getCanvasDimensions();
+            Model.capturePosturalBaseline('Rastreio Básico Corpo Inteiro (Cabeça, Tronco e Membros)', dim.w, dim.h);
+            View.playTone(st.audioEnabled, [523.25, 659.25, 880], 'sine', 0.06, 0.14);
+            unlockAndStartGameplay();
+            renderFrameId = requestAnimationFrame(renderLoop);
+            return;
+          }
+        } else {
+          st.calibHoldStart = 0;
+          View.updateCalibrationProgress(0, evalRes.hint, false);
+        }
+        renderFrameId = requestAnimationFrame(renderLoop);
+        return;
+      }
+
+      // Calibração em 5 etapas para Membros Superiores
       const basePct = (st.calibStepIndex - 1) * 20;
 
       if (evalRes.stepOk && evalRes.anchorPt) {
@@ -908,12 +940,27 @@
       return;
     }
 
+    // JOGO ATIVO: CORPO INTEIRO (METADE VERMELHA VS. ÁREA SEGURA)
+    const dim = View.getCanvasDimensions();
+    if (st.segmentMode === 'full_body') {
+      if (personDetected) {
+        const zoneRes = Model.evaluateFullBodyZonePosition(landmarks, dim.w);
+        if (zoneRes && zoneRes.status === 'zone_cleared') {
+          View.playTone(st.audioEnabled, [620, 880], 'sine', 0.05, 0.12);
+          View.updateSessionHud(st);
+        }
+      }
+      View.renderArenaFrame(Model, videoEl, personDetected, null);
+      renderFrameId = requestAnimationFrame(renderLoop);
+      return;
+    }
+
+    // JOGO ATIVO: MEMBROS SUPERIORES
     if (personDetected) {
       Model.evaluateLivePosturalCompensations(landmarks);
     }
 
     let actionHandledThisFrame = false;
-    const dim = View.getCanvasDimensions();
 
     View.renderArenaFrame(Model, videoEl, personDetected, (eff, axisX, hitPad) => {
       if (actionHandledThisFrame || !st.target) return;
