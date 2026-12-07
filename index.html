@@ -91,7 +91,7 @@
   </section>
 
   <!-- =====================================================================
-       PASSO 2 DE 3: ENQUADRAMENTO POSTURAL (MMSS ATIVO / MMII & GLOBAL BLOQUEADOS)
+       PASSO 2 DE 3: ENQUADRAMENTO POSTURAL (MMSS E CORPO INTEIRO DISPONÍVEIS)
        ===================================================================== -->
   <section id="screen-posture" class="app-screen hidden h-[100dvh] flex-col justify-between p-4 sm:p-6 overflow-hidden">
     <div class="flex items-center justify-between gap-2">
@@ -107,7 +107,7 @@
     <div class="my-auto max-w-4xl w-full mx-auto">
       <div class="text-center mb-4">
         <h2 class="text-xl sm:text-2xl font-black text-white">Selecione o Plano Corporal</h2>
-        <p class="text-xs sm:text-sm text-slate-300 mt-1">Bloqueio sequencial em 5 etapas (Nariz, Esterno, Ombros, Cotovelos e Mãos).</p>
+        <p class="text-xs sm:text-sm text-slate-300 mt-1">Escolha entre Membros Superiores (precisão axial) ou Corpo Inteiro (deslocamento lateral).</p>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
@@ -131,6 +131,26 @@
           <div class="mt-4 text-xs font-extrabold text-emerald-400">Avançar para Objetivo →</div>
         </button>
 
+        <!-- ATIVO: CORPO INTEIRO -->
+        <button type="button" data-seg="full_body"
+          class="posture-card text-left p-5 rounded-3xl bg-slate-900/95 hover:bg-sky-950/60 border-2 border-sky-500/60 hover:border-sky-400 transition shadow-xl cursor-pointer flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="inline-block px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-sky-500/20 text-sky-300 border border-sky-500/40">
+                GLOBAL / ORTOSTATISMO
+              </span>
+              <span class="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-sky-400 text-slate-950">
+                Disponível
+              </span>
+            </div>
+            <h3 class="text-lg font-black text-white mt-3">Corpo Inteiro</h3>
+            <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
+              Rastreio básico de cabeça, tronco e membros. Jogo de desvio lateral (lado direito e esquerdo) fugindo da zona vermelha.
+            </p>
+          </div>
+          <div class="mt-4 text-xs font-extrabold text-sky-400">Avançar para Objetivo →</div>
+        </button>
+
         <!-- BLOQUEADO: MEMBROS INFERIORES -->
         <button type="button" data-seg="lower_body" data-locked="true" disabled
           class="posture-card text-left p-5 rounded-3xl bg-slate-900/45 border-2 border-slate-800/80 opacity-60 cursor-not-allowed flex flex-col justify-between select-none">
@@ -145,27 +165,7 @@
             </div>
             <h3 class="text-lg font-black text-slate-300 mt-3">Cintura pra Baixo</h3>
             <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
-              Módulo em otimização. Disponível após estabilização completa dos membros superiores.
-            </p>
-          </div>
-          <div class="mt-4 text-xs font-bold text-amber-300/80">🔒 Atualizações em breve</div>
-        </button>
-
-        <!-- BLOQUEADO: CORPO INTEIRO -->
-        <button type="button" data-seg="full_body" data-locked="true" disabled
-          class="posture-card text-left p-5 rounded-3xl bg-slate-900/45 border-2 border-slate-800/80 opacity-60 cursor-not-allowed flex flex-col justify-between select-none">
-          <div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="inline-block px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-slate-800 text-slate-400 border border-slate-700">
-                GLOBAL / ORTOSTATISMO
-              </span>
-              <span class="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-400/40">
-                Atualizações em breve
-              </span>
-            </div>
-            <h3 class="text-lg font-black text-slate-300 mt-3">Corpo Inteiro</h3>
-            <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
-              Módulo em otimização. Disponível após estabilização completa dos membros superiores.
+              Módulo em otimização. Utilize Corpo Inteiro para deslocamento global direita/esquerda.
             </p>
           </div>
           <div class="mt-4 text-xs font-bold text-amber-300/80">🔒 Atualizações em breve</div>
@@ -200,7 +200,7 @@
       <div class="lg:col-span-7 bg-slate-900/85 border border-slate-800 rounded-3xl p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between mb-2">
           <h3 class="text-sm font-black text-white">Objetivo Motor da Sessão</h3>
-          <span class="text-[10px] font-bold text-emerald-300">Trava Axial + Extremidade</span>
+          <span id="setupFocusHint" class="text-[10px] font-bold text-emerald-300">Trava Axial + Extremidade</span>
         </div>
         <div id="focusCardsList" class="space-y-1.5 overflow-y-auto max-h-[56dvh] pr-1"></div>
       </div>
@@ -219,7 +219,7 @@
             </div>
           </div>
 
-          <div>
+          <div id="targetSizeBlock">
             <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-1.5">Tamanho dos Alvos</label>
             <div class="grid grid-cols-3 gap-2">
               <button type="button" data-scale="0.078" class="size-btn">Pequeno</button>
@@ -244,7 +244,7 @@
   </section>
 
   <!-- =====================================================================
-       TELA 4: ARENA INTERATIVA (CALIBRAÇÃO AXIAL + JOGO + GRAVAÇÃO)
+       TELA 4: ARENA INTERATIVA (CALIBRAÇÃO + JOGO + GRAVAÇÃO)
        ===================================================================== -->
   <section id="screen-arena" class="app-screen hidden relative w-full h-[100dvh] bg-black overflow-hidden">
     <canvas id="gameCanvas" class="w-full h-full block"></canvas>
@@ -253,7 +253,7 @@
     <div id="calibrationHud" class="hidden absolute inset-x-0 top-0 p-3 flex flex-col items-center pointer-events-none">
       <div class="max-w-2xl w-full bg-slate-950/88 backdrop-blur-md border border-slate-700 rounded-2xl p-3 shadow-2xl pointer-events-auto">
         <div class="flex items-center justify-between gap-2">
-          <h3 id="calibSessionTitle" class="text-xs sm:text-sm font-black text-white">Bloqueio Sequencial em 5 Etapas</h3>
+          <h3 id="calibSessionTitle" class="text-xs sm:text-sm font-black text-white">Rastreio Postural</h3>
           <div class="flex items-center gap-1.5">
             <button id="btnForceUnlock" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-[11px] font-extrabold text-white cursor-pointer">
               Iniciar Direto
@@ -270,7 +270,7 @@
           <div id="calibProgressBar" class="h-full bg-emerald-400 transition-all duration-150" style="width: 0%"></div>
         </div>
         <p id="calibStatusText" class="text-[11px] font-semibold text-amber-200 mt-1">
-          Centralize a cabeça na silhueta e mantenha o nariz alinhado sem inclinar o pescoço.
+          Enquadre cabeça, tronco e membros na câmera.
         </p>
       </div>
     </div>
@@ -391,8 +391,8 @@
 
       <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
         <div class="flex justify-between text-xs font-bold mb-1.5">
-          <span id="symmetryLabelLeft" class="text-emerald-300">Mão Esquerda: 0 (50%)</span>
-          <span id="symmetryLabelRight" class="text-amber-300">Mão Direita: 0 (50%)</span>
+          <span id="symmetryLabelLeft" class="text-emerald-300">Lado Esquerdo: 0 (50%)</span>
+          <span id="symmetryLabelRight" class="text-amber-300">Lado Direito: 0 (50%)</span>
         </div>
         <div class="w-full h-3 rounded-full bg-slate-800 overflow-hidden flex">
           <div id="symmetryBarLeft" class="h-full bg-emerald-500 transition-all" style="width: 50%"></div>
@@ -521,7 +521,7 @@
         <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between">
           <div>
             <div class="font-black text-white text-sm">TheraPlay</div>
-            <div class="text-[11px] text-slate-400 mt-0.5">Versão 2.5 • Arquitetura MVC Modular</div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Versão 2.6 • Arquitetura MVC Modular</div>
           </div>
           <span id="scriptStatusBadge" class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-950/90 text-rose-300 border border-rose-400/40">
             Carregando
