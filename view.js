@@ -33,7 +33,7 @@ window.TheraView = (function () {
       };
       const mLink = document.createElement('link');
       mLink.rel = 'manifest';
-      mLink.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'image/manifest+json' }));
+      mLink.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' }));
       document.head.appendChild(mLink);
     } catch (e) {}
   })();
@@ -287,14 +287,13 @@ window.TheraView = (function () {
     return null;
   }
 
-  // Rastreio visual básico de Corpo Inteiro (Cabeça, Tronco e Membros)
   function drawBasicFullBodySkeleton(model, landmarks) {
     if (!ctx || !landmarks) return;
 
     const conns = [
-      [11, 12], [11, 23], [12, 24], [23, 24], // Tronco
-      [11, 13], [13, 15], [12, 14], [14, 16], // Membros Superiores
-      [23, 25], [25, 27], [24, 26], [26, 28]  // Membros Inferiores
+      [11, 12], [11, 23], [12, 24], [23, 24],
+      [11, 13], [13, 15], [12, 14], [14, 16],
+      [23, 25], [25, 27], [24, 26], [26, 28]
     ];
 
     ctx.save();
@@ -311,7 +310,6 @@ window.TheraView = (function () {
       }
     });
 
-    // Cabeça
     if (model.isPointVisible(landmarks, 0, 0.42)) {
       const hx = model.toScreenX(landmarks[0].x);
       const hy = model.toScreenY(landmarks[0].y);
@@ -324,7 +322,6 @@ window.TheraView = (function () {
       ctx.stroke();
     }
 
-    // Articulações principais (ombros, punhos, quadris, joelhos, tornozelos)
     [11, 12, 15, 16, 23, 24, 25, 26, 27, 28].forEach(idx => {
       const lm = landmarks[idx];
       if (lm && lm.visibility > 0.40) {
@@ -338,7 +335,6 @@ window.TheraView = (function () {
       }
     });
 
-    // Centro Corporal (Referência para Zona Segura)
     const fb = model.getBasicFullBodyMetrics(landmarks);
     if (fb && fb.corePoints.length > 0) {
       const zc = model.state.zoneChallenge;
@@ -352,7 +348,6 @@ window.TheraView = (function () {
       ctx.strokeStyle = '#ffffff';
       ctx.stroke();
 
-      // Anel de progresso de estabilização na área segura
       if (zc && inSafe && zc.holdProgress > 0) {
         ctx.beginPath();
         ctx.arc(
@@ -653,7 +648,6 @@ window.TheraView = (function () {
     ctx.restore();
   }
 
-  // Renderização da metade vermelha vs. metade segura (Corpo Inteiro)
   function drawRedHalfArenaOverlay(zc, w, h, projectorMode) {
     if (!zc) return;
     const midX = w / 2;
@@ -662,7 +656,6 @@ window.TheraView = (function () {
 
     ctx.save();
 
-    // Metade Vermelha (Zona de Alerta)
     ctx.fillStyle = projectorMode ? 'rgba(220, 38, 38, 0.62)' : 'rgba(220, 38, 38, 0.46)';
     ctx.fillRect(dangerX, 0, midX, h);
 
@@ -670,13 +663,11 @@ window.TheraView = (function () {
     ctx.lineWidth = 4;
     ctx.strokeRect(dangerX + 2, 2, midX - 4, h - 4);
 
-    // Metade Segura (Verde sutil)
     ctx.fillStyle = zc.inSafeZone
       ? 'rgba(34, 197, 94, 0.28)'
       : 'rgba(22, 163, 74, 0.12)';
     ctx.fillRect(safeX, 0, midX, h);
 
-    // Linha divisória central
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 4;
     ctx.setLineDash([12, 8]);
@@ -686,7 +677,6 @@ window.TheraView = (function () {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Rótulo na Metade Vermelha
     const dangerCenterX = dangerX + midX / 2;
     ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     ctx.font = '900 18px system-ui, sans-serif';
@@ -696,7 +686,6 @@ window.TheraView = (function () {
     ctx.fillStyle = '#fecaca';
     ctx.fillText('SAIA DESTE LADO!', dangerCenterX, h * 0.24 + 22);
 
-    // Rótulo na Área Segura
     const safeCenterX = safeX + midX / 2;
     const arrow = zc.safeScreenHalf === 'right' ? '→' : '←';
     ctx.fillStyle = '#bbf7d0';
@@ -708,7 +697,6 @@ window.TheraView = (function () {
 
     ctx.restore();
   }
-
   function renderArenaFrame(model, videoEl, personDetected, onEffectorTick) {
     if (!ctx) return;
     const st = model.state;
@@ -736,7 +724,6 @@ window.TheraView = (function () {
 
     const landmarks = st.smoothedLandmarks;
 
-    // FASE DE CALIBRAÇÃO
     if (st.phase === 'calibrating') {
       if (st.segmentMode === 'full_body') {
         ctx.save();
@@ -756,7 +743,6 @@ window.TheraView = (function () {
       return;
     }
 
-    // FASE DE JOGO: CORPO INTEIRO (METADE VERMELHA VS. ÁREA SEGURA)
     if (st.segmentMode === 'full_body') {
       drawRedHalfArenaOverlay(st.zoneChallenge, w, h, st.projectorMode);
 
@@ -771,7 +757,6 @@ window.TheraView = (function () {
         ctx.fillText('Retorne ao campo de visão da câmera', w / 2, h - 40);
       }
     } else {
-      // FASE DE JOGO: MEMBROS SUPERIORES (ALVOS)
       const t = st.target;
 
       if (personDetected) {
@@ -898,7 +883,6 @@ window.TheraView = (function () {
       }
     }
 
-    // EFEITOS VISUAIS COMPARTILHADOS (ONDAS, PARTÍCULAS, TEXTO FLUTUANTE E SELO DE VÍDEO)
     st.shockwaves = st.shockwaves.filter(sw => sw.alpha > 0.05);
     st.shockwaves.forEach(sw => {
       sw.r += 4.5;
