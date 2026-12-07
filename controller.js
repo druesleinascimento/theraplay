@@ -15,6 +15,10 @@
   let poseInstance = null;
   let poseInitialized = false;
   let mediaStream = null;
+  let mediaRecorder = null;
+  let recordedChunks = [];
+  let recorderMimeType = '';
+
   let isProcessingFrame = false;
   let cancelRequested = false;
   let isFinishing = false;
@@ -27,6 +31,103 @@
 
   let renderFrameCount = 0;
   let lastPerfUpdate = performance.now();
+
+  // =========================================================================
+  // GRAVAÇÃO LOCAL DO CANVAS DA TERAPIA (MediaRecorder)
+  // =========================================================================
+  function getSupportedVideoMimeType() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    const candidates = [
+      'video/mp4;codecs=avc1',
+      'video/mp4',
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm'
+    ];
+    for (const mime of candidates) {
+      try {
+        if (MediaRecorder.isTypeSupported(mime)) return mime;
+      } catch (e) {}
+    }
+    return '';
+  }
+
+  function startCanvasRecording() {
+    if (!Model.state.recordSession) return;
+    try {
+      const stream = View.getCanvasStream(30);
+      if (!stream || typeof MediaRecorder === 'undefined') return;
+
+      recordedChunks = [];
+      recorderMimeType = getSupportedVideoMimeType();
+      const options = recorderMimeType
+        ? { mimeType: recorderMimeType, videoBitsPerSecond: 2500000 }
+        : { videoBitsPerSecond: 2500000 };
+
+      mediaRecorder = new MediaRecorder(stream, options);
+      mediaRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunks.push(ev.data);
+        }
+      };
+      mediaRecorder.start(500);
+      Model.state.isRecording = true;
+    } catch (e) {
+      mediaRecorder = null;
+      recordedChunks = [];
+      Model.state.isRecording = false;
+    }
+  }
+
+  function stopCanvasRecordingAsync(discard = false) {
+    return new Promise((resolve) => {
+      Model.state.isRecording = false;
+      if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+        mediaRecorder = null;
+        if (discard) recordedChunks = [];
+        resolve();
+        return;
+      }
+
+      const rec = mediaRecorder;
+      mediaRecorder = null;
+
+      rec.onstop = () => {
+        try {
+          if (!discard && recordedChunks.length > 0) {
+            const finalMime = rec.mimeType || recorderMimeType || 'video/webm';
+            const blob = new Blob(recordedChunks, { type: finalMime });
+            Model.setRecordedVideo(blob, finalMime);
+          }
+        } catch (e) {} finally {
+          recordedChunks = [];
+          resolve();
+        }
+      };
+
+      try {
+        rec.stop();
+      } catch (e) {
+        recordedChunks = [];
+        resolve();
+      }
+    });
+  }
+
+  function triggerVideoDownload() {
+    const vid = Model.state.recordedVideo;
+    if (!vid || !vid.url) return;
+    try {
+      const a = document.createElement('a');
+      a.href = vid.url;
+      a.download = vid.filename || 'TheraPlay_Sessao.webm';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (e) {
+      window.open(vid.url, '_blank');
+    }
+  }
 
   // =========================================================================
   // UTILITÁRIOS DE TELA CHEIA E ÁREA DE TRANSFERÊNCIA
@@ -269,6 +370,7 @@
   }
 
   function closeSettingsModal() {
+    Model.state.recordSession = document.getElementById('chkRecordSession').checked;
     Model.state.mirror = document.getElementById('chkMirror').checked;
     Model.state.audioEnabled = document.getElementById('chkAudio').checked;
     Model.state.projectorMode = document.getElementById('chkProjector').checked;
@@ -294,7 +396,7 @@
   });
 
   // =========================================================================
-  // CONTROLES DE SESSÃO, CALIBRAÇÃO, RELATÓRIO E DIAGNÓSTICO DE DESEMPENHO
+  // CONTROLES DE SESSÃO, CALIBRAÇÃO, VÍDEO E RELATÓRIO
   // =========================================================================
   document.getElementById('btnStartSession').addEventListener('click', startSessionFlow);
   document.getElementById('btnRestartSame').addEventListener('click', startSessionFlow);
@@ -308,7 +410,8 @@
     updateFullscreenDockUi();
   });
 
-  document.getElementById('btnCancelCalibration').addEventListener('click', () => {
+  document.getElementById('btnCancelCalibration').addEventListener('click', async () => {
+    await stopCanvasRecordingAsync(true);
     stopAllLoopsAndHardware();
     View.showScreen('screen-setup');
     updateFullscreenDockUi();
@@ -322,12 +425,41 @@
 
   document.getElementById('btnStopSession').addEventListener('click', () => finishSession(true));
 
+  document.getElementById('btnDownloadVideo').addEventListener('click', () => {
+    triggerVideoDownload();
+    const btn = document.getElementById('btnDownloadVideo');
+    if (btn) {
+      btn.innerHTML = '<span>✓</span><span>Vídeo Salvo!</span>';
+      setTimeout(() => {
+        btn.innerHTML = '<span>⬇</span><span>Salvar Vídeo</span>';
+      }, 2200);
+    }
+  });
+
+  document.getElementById('btnToggleVideoPreview').addEventListener('click', () => {
+    const wrap = document.getElementById('videoPreviewWrapper');
+    const player = document.getElementById('recordedVideoPlayer');
+    const btn = document.getElementById('btnToggleVideoPreview');
+    if (!wrap || !btn) return;
+    const willOpen = wrap.classList.contains('hidden');
+    wrap.classList.toggle('hidden', !willOpen);
+    btn.textContent = willOpen ? 'Ocultar Vídeo' : 'Assistir Vídeo';
+    if (!willOpen && player) {
+      player.pause();
+    }
+  });
+
   document.getElementById('btnReportHome').addEventListener('click', () => {
+    const player = document.getElementById('recordedVideoPlayer');
+    if (player) player.pause();
+    Model.clearRecordedVideo();
     View.showScreen('screen-home');
     updateFullscreenDockUi();
   });
 
   document.getElementById('btnChangeSetup').addEventListener('click', () => {
+    const player = document.getElementById('recordedVideoPlayer');
+    if (player) player.pause();
     View.showScreen('screen-posture');
     updateFullscreenDockUi();
   });
@@ -481,6 +613,7 @@
       return;
     }
 
+    Model.state.recordSession = document.getElementById('chkRecordSession').checked;
     Model.state.projectorMode = document.getElementById('chkProjector').checked;
     Model.state.mirror = document.getElementById('chkMirror').checked;
     Model.state.audioEnabled = document.getElementById('chkAudio').checked;
@@ -564,7 +697,7 @@
   }
 
   // =========================================================================
-  // FASE 1: BLOQUEIO SEQUENCIAL EM 5 ETAPAS (1.NARIZ -> 2.ESTERNO -> 3.OMBROS -> 4.COTOVELOS -> 5.MÃOS)
+  // FASE 1: BLOQUEIO SEQUENCIAL EM 5 ETAPAS
   // =========================================================================
   function beginCalibrationPhase() {
     const st = Model.state;
@@ -601,7 +734,7 @@
   }
 
   // =========================================================================
-  // FASE 2: JOGO COM MONITORAMENTO POSTURAL CONTÍNUO
+  // FASE 2: JOGO COM GRAVAÇÃO E MONITORAMENTO POSTURAL CONTÍNUO
   // =========================================================================
   function unlockAndStartGameplay() {
     const st = Model.state;
@@ -616,6 +749,7 @@
 
     const dim = View.resizeCanvas(Model, videoEl);
     Model.spawnTarget(dim.w, dim.h);
+    startCanvasRecording();
     View.updateSessionHud(st);
 
     renderFrameCount = 0;
@@ -632,11 +766,12 @@
     }, 1000);
   }
 
-  function finishSession(stoppedEarly) {
+  async function finishSession(stoppedEarly) {
     if (isFinishing) return;
     isFinishing = true;
 
     try {
+      await stopCanvasRecordingAsync(false);
       stopAllLoopsAndHardware();
 
       if (!stoppedEarly) {
@@ -663,7 +798,7 @@
       }
 
       try {
-        View.renderReportScreen(reportData);
+        View.renderReportScreen(reportData, Model.state.recordedVideo);
       } catch (err) {
         const ta = document.getElementById('reportTextArea');
         if (ta && reportData && reportData.reportText) {
@@ -773,7 +908,6 @@
       return;
     }
 
-    // Monitoramento postural contínuo durante o jogo terapêutico
     if (personDetected) {
       Model.evaluateLivePosturalCompensations(landmarks);
     }
