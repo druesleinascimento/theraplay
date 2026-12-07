@@ -442,7 +442,6 @@ window.TheraModel = (function () {
     return { nose, headRollDeg, sternum, shoulderMid, shSpanNorm };
   }
 
-  // Rastreio básico de Corpo Inteiro: Cabeça, Tronco e Membros
   function getBasicFullBodyMetrics(landmarks) {
     if (!landmarks || landmarks.length === 0) return null;
 
@@ -491,7 +490,6 @@ window.TheraModel = (function () {
   function evaluateSequentialCalibration(landmarks) {
     const st = state.calibStatus;
 
-    // RASTREIO BÁSICO PARA CORPO INTEIRO (CABEÇA, TRONCO E MEMBROS)
     if (state.segmentMode === 'full_body') {
       if (!landmarks || landmarks.length === 0) {
         st.head = false;
@@ -523,7 +521,6 @@ window.TheraModel = (function () {
       return { stepMeta: null, stepOk: allOk, anchorPt, hint: st.hint };
     }
 
-    // BLOQUEIO SEQUENCIAL EM 5 ETAPAS PARA MEMBROS SUPERIORES
     const stepMeta = CALIB_STEPS[state.calibStepIndex - 1] || CALIB_STEPS[0];
 
     if (!landmarks || landmarks.length === 0) {
@@ -1035,7 +1032,6 @@ window.TheraModel = (function () {
       logText
     };
   }
-
   function getLimbDisplayName(limbType, side) {
     if (limbType === 'upper') {
       if (side === 'right') return 'Mão Direita';
@@ -1045,7 +1041,6 @@ window.TheraModel = (function () {
     return 'Mão';
   }
 
-  // Gera próximo desafio de Zona Vermelha vs. Área Segura (Corpo Inteiro)
   function spawnZoneChallenge() {
     state.targetCount += 1;
 
@@ -1082,7 +1077,6 @@ window.TheraModel = (function () {
     return state.zoneChallenge;
   }
 
-  // Avalia se cabeça, tronco e membros estão posicionados fora da metade vermelha
   function evaluateFullBodyZonePosition(landmarks, canvasW) {
     const zc = state.zoneChallenge;
     if (!zc || !landmarks) return null;
@@ -1349,3 +1343,225 @@ window.TheraModel = (function () {
     const isLeft = t.x < canvasW / 2;
     if (isTop && isLeft) state.metrics.zones.supEsq += 1;
     else if (isTop && !isLeft) state.metrics.zones.supDir += 1;
+    else if (!isTop && isLeft) state.metrics.zones.infEsq += 1;
+    else state.metrics.zones.infDir += 1;
+
+    const burstColor = t.requiredSide === 'left' ? '#38bdf8' : '#4ade80';
+
+    state.shockwaves.push({ x: t.x, y: t.y, r: t.r, alpha: 0.95, color: burstColor });
+
+    if (!state.ecoThrottle) {
+      for (let i = 0; i < 10; i++) {
+        const angle = (Math.PI * 2 * i) / 10;
+        const speed = 2.2 + Math.random() * 3.8;
+        state.particles.push({
+          x: t.x,
+          y: t.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          alpha: 1,
+          color: burstColor
+        });
+      }
+    }
+
+    state.floatingTexts.push({
+      x: t.x,
+      y: t.y - 10,
+      text: crossed ? `+1 Cruzamento (${reactionMs}ms)` : `+1 ${t.label} (${reactionMs}ms)`,
+      alpha: 1,
+      color: burstColor
+    });
+
+    const hitLimb = t.limbType;
+    spawnTarget(canvasW, canvasH);
+    return { status: 'hit', hitLimb, reactionMs, crossed };
+  }
+
+  function avg(arr) {
+    return (!arr || arr.length === 0) ? 0 : Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
+  }
+
+  function buildAndSaveReport() {
+    const elapsedSec = Math.max(1, state.durationSec - Math.max(0, state.remainingSec));
+    const avgAll = avg(state.metrics.reactionTimesAll);
+    const avgRight = avg(state.metrics.reactionTimesRight);
+    const avgLeft = avg(state.metrics.reactionTimesLeft);
+    const totalSideHits = state.metrics.hitsRight + state.metrics.hitsLeft;
+    const symmetryPct = totalSideHits > 0
+      ? Math.round((Math.min(state.metrics.hitsRight, state.metrics.hitsLeft) / Math.max(state.metrics.hitsRight, state.metrics.hitsLeft)) * 100)
+      : 100;
+
+    const displayPatient = (state.patientName && state.patientName.trim()) ? state.patientName.trim() : 'Não identificado';
+    const dateStr = new Date().toLocaleString('pt-BR');
+
+    if (state.segmentMode === 'full_body') {
+      const reportText = `RELATÓRIO DE INTERVENÇÃO FISIOTERAPÊUTICA INTERATIVA (THERAPLAY)
+Data/Hora: ${dateStr}
+Paciente: ${displayPatient}
+Enquadramento: Corpo Inteiro (Rastreio Básico: Cabeça, Tronco e Membros)
+Atividade: Desvio Lateral — Zona Vermelha vs. Área Segura (Direita / Esquerda)
+Tempo Efetivo de Atividade: ${elapsedSec}s (Configurado: ${state.durationSec}s)
+
+INDICADORES DE DESLOCAMENTO LATERAL E AGILIDADE:
+- Deslocamentos Validados (Acertos): ${state.score} (${(state.score / (elapsedSec / 60)).toFixed(1)} deslocamentos/min)
+- Tempo Médio de Deslocamento e Estabilização: ${avgAll ? avgAll + ' ms' : 'N/A'}
+- Deslocamentos para Lado Direito: ${state.metrics.hitsRight} acertos (Tempo médio: ${avgRight ? avgRight + ' ms' : 'N/A'})
+- Deslocamentos para Lado Esquerdo: ${state.metrics.hitsLeft} acertos (Tempo médio: ${avgLeft ? avgLeft + ' ms' : 'N/A'})
+- Índice de Simetria Lateral (Dir. vs. Esq.): ${totalSideHits ? symmetryPct + '%' : 'N/A'}`;
+
+      try {
+        const list = JSON.parse(localStorage.getItem('theraplay_sessions_v1') || '[]');
+        list.unshift({
+          date: dateStr,
+          patient: displayPatient,
+          score: state.score,
+          avgMs: avgAll,
+          symmetry: symmetryPct,
+          crossings: state.score,
+          report: reportText
+        });
+        localStorage.setItem('theraplay_sessions_v1', JSON.stringify(list.slice(0, 50)));
+      } catch (e) {}
+
+      return {
+        score: state.score,
+        avgAll,
+        symmetryPct,
+        totalSideHits,
+        hitsRight: state.metrics.hitsRight,
+        hitsLeft: state.metrics.hitsLeft,
+        sideLabelLeft: 'Lado Esquerdo',
+        sideLabelRight: 'Lado Direito',
+        extraLabel: 'Ritmo / Min',
+        extraValue: (state.score / (elapsedSec / 60)).toFixed(1),
+        reportText
+      };
+    }
+
+    const z = state.metrics.zones;
+    const pm = state.metrics.posture;
+
+    const calibSummary = state.baseline.calibrated
+      ? `${state.baseline.method} (Largura biacromial: ${state.baseline.shoulderWidthPx}px)`
+      : state.baseline.method;
+
+    const avgHeadDeg = avg(pm.headTiltSamples);
+    const avgElbowR = avg(pm.elbowReachAnglesRight);
+    const avgElbowL = avg(pm.elbowReachAnglesLeft);
+
+    const totalCompEpisodes =
+      pm.headTiltEpisodes +
+      pm.trunkLateralEpisodes +
+      pm.trunkAnteriorEpisodes +
+      pm.shoulderElevRightEpisodes +
+      pm.shoulderElevLeftEpisodes +
+      pm.wristDevRightEpisodes +
+      pm.wristDevLeftEpisodes;
+
+    const posturalBlock = [
+      'ANÁLISE POSTURAL E COMPENSAÇÕES INTRA-SESSÃO (EIXO AXIAL + MMSS):',
+      `- Cabeça / Cervical (Lateralidade): ${pm.headTiltEpisodes} episódio(s) de inclinação lateral (Média: ${avgHeadDeg ? avgHeadDeg + '°' : '0°'} | Máx: ${pm.headMaxTiltDeg}°)`,
+      `- Tronco (Inclinação Lateral): ${pm.trunkLateralEpisodes} episódio(s) de desvio lateral do eixo Nariz-Esterno (Máx: ${pm.trunkMaxLateralDeg}°)`,
+      `- Tronco (Compensação Anterior Sentado): ${pm.trunkAnteriorEpisodes} episódio(s) de anteriorização do tronco (Máx: ${pm.trunkMaxAnteriorPct}%)`,
+      `- Ombros (Elevação Compensatória): Dir. ${pm.shoulderElevRightEpisodes}x | Esq. ${pm.shoulderElevLeftEpisodes}x (Elevação máx: ${pm.shoulderMaxElevPct}%)`,
+      `- Cotovelos (Extensão média no alcance): Dir. ${avgElbowR ? avgElbowR + '°' : 'N/A'} | Esq. ${avgElbowL ? avgElbowL + '°' : 'N/A'}`,
+      `- Mãos / Punhos (Desvio radial/ulnar): Dir. ${pm.wristDevRightEpisodes}x | Esq. ${pm.wristDevLeftEpisodes}x (Desvio máx: ${pm.wristMaxDevDeg}°)`
+    ].join('\n');
+
+    const reportText = `RELATÓRIO DE INTERVENÇÃO FISIOTERAPÊUTICA INTERATIVA (THERAPLAY)
+Data/Hora: ${dateStr}
+Paciente: ${displayPatient}
+Enquadramento: Membros Superiores (Bloqueio Cervical/Nariz, Torácico/Esterno, Ombros, Cotovelos e Mãos)
+Calibração Postural Pré-Sessão: ${calibSummary}
+Tempo Efetivo de Atividade: ${elapsedSec}s (Configurado: ${state.durationSec}s)
+
+INDICADORES BIOMECÂNICOS E VISOMOTORES:
+- Alcances/Acertos Validados: ${state.score} (${(state.score / (elapsedSec / 60)).toFixed(1)} alcances/min)
+- Tempo Médio de Reação Global: ${avgAll ? avgAll + ' ms' : 'N/A'}
+- Desempenho Mão Direita: ${state.metrics.hitsRight} acertos (Reação média: ${avgRight ? avgRight + ' ms' : 'N/A'})
+- Desempenho Mão Esquerda: ${state.metrics.hitsLeft} acertos (Reação média: ${avgLeft ? avgLeft + ' ms' : 'N/A'})
+- Índice de Simetria Bilateral: ${totalSideHits ? symmetryPct + '%' : 'N/A'}
+- Cruzamentos de Linha Média (Nariz ↔ Esterno): ${state.metrics.midlineCrossings}
+- Tentativas com Mão Incorreta (Bloqueadas): ${state.metrics.wrongLimbAttempts}
+- Distribuição Espacial: Sup. Esq (${z.supEsq}) | Sup. Dir (${z.supDir}) | Inf. Esq (${z.infEsq}) | Inf. Dir (${z.infDir})
+
+${posturalBlock}`;
+
+    try {
+      const list = JSON.parse(localStorage.getItem('theraplay_sessions_v1') || '[]');
+      list.unshift({
+        date: dateStr,
+        patient: displayPatient,
+        score: state.score,
+        avgMs: avgAll,
+        symmetry: symmetryPct,
+        crossings: state.metrics.midlineCrossings,
+        report: reportText
+      });
+      localStorage.setItem('theraplay_sessions_v1', JSON.stringify(list.slice(0, 50)));
+    } catch (e) {}
+
+    return {
+      score: state.score,
+      avgAll,
+      symmetryPct,
+      totalSideHits,
+      hitsRight: state.metrics.hitsRight,
+      hitsLeft: state.metrics.hitsLeft,
+      sideLabelLeft: 'Mão Esquerda',
+      sideLabelRight: 'Mão Direita',
+      extraLabel: state.focusMode === 'midline' ? 'Linha Média' : 'Compensações',
+      extraValue: state.focusMode === 'midline' ? String(state.metrics.midlineCrossings) : String(totalCompEpisodes),
+      reportText
+    };
+  }
+
+  function getHistory() {
+    try {
+      return JSON.parse(localStorage.getItem('theraplay_sessions_v1') || '[]');
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function clearHistory() {
+    try {
+      localStorage.removeItem('theraplay_sessions_v1');
+    } catch (e) {}
+  }
+
+  return {
+    SESSION_CONFIGS,
+    CALIB_STEPS,
+    CALIB_STEPS_FULL,
+    state,
+    clearRecordedVideo,
+    setRecordedVideo,
+    updateDrawRect,
+    toScreenX,
+    toScreenY,
+    getProportionalTargetRadius,
+    updateSmoothedLandmarks,
+    isPointVisible,
+    getAxialSkeletonPoints,
+    getBasicFullBodyMetrics,
+    evaluateSequentialCalibration,
+    commitCurrentCalibrationStep,
+    capturePosturalBaseline,
+    evaluateLivePosturalCompensations,
+    resetSessionState,
+    recordFpsSample,
+    recordAiLatency,
+    getPerfSummary,
+    spawnTarget,
+    spawnZoneChallenge,
+    evaluateFullBodyZonePosition,
+    getActiveEffectors,
+    getBodyAxisX,
+    evaluateEffectorContact,
+    buildAndSaveReport,
+    getHistory,
+    clearHistory
+  };
+})();
