@@ -87,7 +87,7 @@ window.TheraView = (function () {
           <span class="w-4 h-4 rounded-full border-2 mt-0.5 shrink-0 ${dotCls}"></span>
           <div class="min-w-0 flex-1">
             <div class="flex items-center justify-between gap-2">
-              <div class="text-xs font-extrabold text-white truncate">${opt.title}</div>
+              <div class="text-xs font-extrabold text-white leading-snug">${opt.title}</div>
               <span class="px-2 py-0.5 rounded-md border text-[9px] font-black shrink-0 ${lockBadgeCls}">${opt.lockLabel}</span>
             </div>
             <div class="text-[11px] text-slate-300 mt-0.5 leading-snug">${opt.desc}</div>
@@ -138,6 +138,41 @@ window.TheraView = (function () {
 
   function setLoadingVisible(visible) {
     document.getElementById('loadingOverlay').classList.toggle('hidden', !visible);
+  }
+
+  // Estado de espera dos botões que abrem a câmera: sem isso, uma câmera
+  // lenta ou com defeito parecia "clique morto" — nada mudava na tela.
+  const START_BUTTON_LABELS = {
+    btnStartSession: 'ABRIR CÂMERA E CALIBRAR →',
+    btnRestartSame: 'Repetir Sessão (Mesmo Paciente)'
+  };
+
+  function setStartButtonsBusy(busy) {
+    Object.keys(START_BUTTON_LABELS).forEach(id => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.disabled = busy;
+      btn.textContent = busy ? 'Abrindo a câmera...' : START_BUTTON_LABELS[id];
+      btn.classList.toggle('opacity-60', busy);
+      btn.classList.toggle('cursor-wait', busy);
+      btn.classList.toggle('cursor-pointer', !busy);
+    });
+  }
+
+  // Aviso visível na própria tela de configuração (o alert() antigo era
+  // fácil de perder e não dizia o que fazer). O botão volta a ficar
+  // clicável junto, para a pessoa tentar de novo.
+  function showCameraError(title, text) {
+    const box = document.getElementById('cameraErrorBox');
+    if (!box) return;
+    document.getElementById('cameraErrorTitle').textContent = title;
+    document.getElementById('cameraErrorText').textContent = text;
+    box.classList.remove('hidden');
+  }
+
+  function hideCameraError() {
+    const box = document.getElementById('cameraErrorBox');
+    if (box) box.classList.add('hidden');
   }
 
   function setArenaHudMode(mode) {
@@ -1139,6 +1174,9 @@ window.TheraView = (function () {
     updateHardwareLabels,
     updateLoadingUi,
     setLoadingVisible,
+    setStartButtonsBusy,
+    showCameraError,
+    hideCameraError,
     setArenaHudMode,
     renderCalibrationBadges,
     updateCalibrationProgress,

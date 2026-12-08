@@ -539,14 +539,31 @@
   // =========================================================================
   // CONTROLES DE SESSÃO, CALIBRAÇÃO, VÍDEO E RELATÓRIO
   // =========================================================================
-  document.getElementById('btnStartSession').addEventListener('click', startSessionFlow);
-  document.getElementById('btnRestartSame').addEventListener('click', startSessionFlow);
+  // Rede de segurança do clique de início: se algo inesperado falhar
+  // antes do try principal do fluxo, o botão é restaurado e o aviso
+  // genérico aparece — nunca um clique morto em silêncio.
+  function handleStartClick() {
+    startSessionFlow().catch(() => {
+      isStartingArena = false;
+      stopCameraStreamSafe();
+      View.setLoadingVisible(false);
+      View.setStartButtonsBusy(false);
+      View.showScreen('screen-setup');
+      updateFullscreenDockUi();
+      const msg = describeCameraError(null);
+      View.showCameraError(msg.title, msg.text);
+    });
+  }
+
+  document.getElementById('btnStartSession').addEventListener('click', handleStartClick);
+  document.getElementById('btnRestartSame').addEventListener('click', handleStartClick);
 
   document.getElementById('btnCancelLoading').addEventListener('click', () => {
     cancelRequested = true;
     isStartingArena = false;
     stopCameraStreamSafe();
     View.setLoadingVisible(false);
+    View.setStartButtonsBusy(false);
     View.showScreen('screen-setup');
     updateFullscreenDockUi();
   });
@@ -707,6 +724,68 @@
     updateFullscreenDockUi();
   }
 
+  // getUserMedia com prazo: em aparelho sem câmera (ou com a câmera
+  // travada por outro app) o pedido pode NUNCA responder — sem prazo, o
+  // clique morria em silêncio, sem mensagem nenhuma na tela.
+  function getUserMediaWithTimeout(constraints, timeoutMs) {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      const e = new Error('Este aparelho ou navegador não oferece acesso à câmera.');
+      e.name = 'NotSupportedError';
+      return Promise.reject(e);
+    }
+    let timer = null;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const e = new Error('A câmera demorou demais para responder.');
+        e.name = 'CameraTimeoutError';
+        reject(e);
+      }, timeoutMs);
+    });
+    return Promise.race([navigator.mediaDevices.getUserMedia(constraints), timeout])
+      .finally(() => clearTimeout(timer));
+  }
+
+  // Traduz o erro técnico da câmera para título + orientação em linguagem
+  // simples, exibidos na própria tela (View.showCameraError).
+  function describeCameraError(err) {
+    const name = (err && err.name) || '';
+    const text = (err && err.message) || '';
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      return {
+        title: 'Permissão da câmera negada',
+        text: 'O navegador não teve permissão para usar a câmera. Toque no cadeado (ou nas configurações do navegador), permita o acesso à câmera para este site e toque no botão de novo.'
+      };
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'NotSupportedError' || name === 'OverconstrainedError') {
+      return {
+        title: 'Nenhuma câmera encontrada',
+        text: 'Não encontrei uma câmera neste aparelho. O TheraPlay precisa da câmera para rastrear o corpo e jogar. Confira se o aparelho tem câmera funcionando e toque no botão de novo.'
+      };
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+      return {
+        title: 'A câmera está ocupada',
+        text: 'Outro aplicativo está usando a câmera agora. Feche os apps que usam a câmera (chamada de vídeo, aplicativo de câmera, outro jogo) e toque no botão de novo.'
+      };
+    }
+    if (name === 'CameraTimeoutError' || text.includes('Tempo esgotado')) {
+      return {
+        title: 'A câmera não respondeu',
+        text: 'A câmera demorou demais para ligar. Feche outros apps que usam a câmera, confira se ela não está aberta em outra aba do navegador e toque no botão de novo.'
+      };
+    }
+    if (text.includes('MediaPipe') || text.includes('internet')) {
+      return {
+        title: 'O rastreamento não carregou',
+        text: 'A câmera abriu, mas a parte que rastreia o corpo não conseguiu carregar — ela precisa de internet. Confira a conexão, recarregue a página e toque no botão de novo.'
+      };
+    }
+    return {
+      title: 'Não foi possível abrir a câmera',
+      text: 'Algo deu errado ao iniciar a câmera. Confira se nenhum outro app está usando a câmera e toque no botão de novo. Se continuar, feche e abra o TheraPlay.'
+    };
+  }
+
   async function waitForValidVideoFrame(timeoutMs = 10000) {
     return new Promise((resolve, reject) => {
       const start = performance.now();
@@ -762,10 +841,20 @@
   }
 
   async function startSessionFlow() {
+    if (isStartingArena) return;
     if (window.innerHeight > window.innerWidth) {
-      alert('Gire o aparelho para a posição horizontal antes de iniciar.');
+      View.showCameraError(
+        'Vire o aparelho',
+        'O TheraPlay funciona com a tela deitada (na horizontal). Gire o aparelho e toque no botão de novo.'
+      );
       return;
     }
+
+    // Retorno imediato do clique: some o erro anterior e os botões de
+    // início entram em espera ("Abrindo a câmera..."), para a pessoa
+    // saber que o clique funcionou mesmo se a câmera demorar.
+    View.hideCameraError();
+    View.setStartButtonsBusy(true);
 
     syncRecordingSettingFromCheckbox();
     Model.state.projectorMode = document.getElementById('chkProjector').checked;
@@ -794,7 +883,7 @@
       stopCameraStreamSafe();
       let stream = null;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        stream = await getUserMediaWithTimeout({
           video: {
             facingMode: { ideal: Model.state.cameraFacing },
             width: { ideal: camW },
@@ -802,17 +891,25 @@
             frameRate: { ideal: 30, max: 60 }
           },
           audio: false
-        });
+        }, 15000);
       } catch (e) {
-        stream = await navigator.mediaDevices.getUserMedia({
+        // Permissão negada ou ausência de câmera não se resolvem com nova
+        // tentativa automática — sobem direto para a mensagem na tela.
+        if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError' ||
+                  e.name === 'NotFoundError' || e.name === 'DevicesNotFoundError' ||
+                  e.name === 'NotSupportedError')) {
+          throw e;
+        }
+        stream = await getUserMediaWithTimeout({
           video: { facingMode: { ideal: Model.state.cameraFacing } },
           audio: false
-        });
+        }, 12000);
       }
 
       if (cancelRequested) {
         stream.getTracks().forEach(t => t.stop());
         isStartingArena = false;
+        View.setStartButtonsBusy(false);
         updateFullscreenDockUi();
         return;
       }
@@ -830,6 +927,7 @@
       await ensureMediaPipeReady();
       if (cancelRequested) {
         isStartingArena = false;
+        View.setStartButtonsBusy(false);
         updateFullscreenDockUi();
         return;
       }
@@ -837,6 +935,7 @@
       View.updateLoadingUi('Sensor Pronto!', 'Iniciando enquadramento...', 100);
       setTimeout(() => {
         isStartingArena = false;
+        View.setStartButtonsBusy(false);
         View.setLoadingVisible(false);
         beginCalibrationPhase();
       }, 150);
@@ -844,9 +943,17 @@
       isStartingArena = false;
       stopCameraStreamSafe();
       View.setLoadingVisible(false);
+      View.setStartButtonsBusy(false);
       View.showScreen('screen-setup');
       updateFullscreenDockUi();
-      alert('Não foi possível iniciar a câmera:\n\n' + (err.message || err));
+      // Cancelamento pelo botão "cancelar" já tratou a tela — sem aviso.
+      // Todo o resto vira mensagem visível na tela, com orientação do que
+      // fazer (antes era só um alert fácil de perder, ou silêncio total
+      // quando o pedido de câmera nem respondia).
+      if (!cancelRequested) {
+        const msg = describeCameraError(err);
+        View.showCameraError(msg.title, msg.text);
+      }
     }
   }
 
