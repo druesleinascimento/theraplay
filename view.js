@@ -424,7 +424,7 @@ window.TheraView = (function () {
     const neckY = h * 0.45;
     const shoulderY = h * 0.50;
     const sternumY = h * 0.57;
-    const elbowY = h * 0.60;
+    const elbowY = h * 0.68;
     const wristY = h * 0.32;
     const handY = h * 0.25;
 

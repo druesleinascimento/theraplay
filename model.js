@@ -702,8 +702,8 @@ window.TheraModel = (function () {
         const rSh = landmarks[12], rEl = landmarks[14], rWr = landmarks[16];
         const lSh = landmarks[11], lEl = landmarks[13], lWr = landmarks[15];
 
-        const rHeightOk = (rEl.y >= rSh.y - shSpan * 0.08) && (rEl.y <= rSh.y + shSpan * 0.58);
-        const lHeightOk = (lEl.y >= lSh.y - shSpan * 0.08) && (lEl.y <= lSh.y + shSpan * 0.58);
+        const rHeightOk = (rEl.y >= rSh.y - shSpan * 0.08) && (rEl.y <= rSh.y + shSpan * 0.95);
+        const lHeightOk = (lEl.y >= lSh.y - shSpan * 0.08) && (lEl.y <= lSh.y + shSpan * 0.95);
         const rAngle = computeJointAngleDeg(rSh, rEl, rWr);
         const lAngle = computeJointAngleDeg(lSh, lEl, lWr);
         const anglesOk = (rAngle >= 60 && rAngle <= 120) && (lAngle >= 60 && lAngle <= 120);
@@ -849,9 +849,9 @@ window.TheraModel = (function () {
       shoulderCenterY: shCenterY,
       shoulderWidthPx: shWidth,
       rElbowX: lm && lm[14] ? toScreenX(lm[14].x) : canvasW * 0.20,
-      rElbowY: lm && lm[14] ? toScreenY(lm[14].y) : canvasH * 0.60,
+      rElbowY: lm && lm[14] ? toScreenY(lm[14].y) : canvasH * 0.68,
       lElbowX: lm && lm[13] ? toScreenX(lm[13].x) : canvasW * 0.80,
-      lElbowY: lm && lm[13] ? toScreenY(lm[13].y) : canvasH * 0.60,
+      lElbowY: lm && lm[13] ? toScreenY(lm[13].y) : canvasH * 0.68,
       rElbowAngleDeg: 90,
       lElbowAngleDeg: 90,
       rWristX: lm && lm[16] ? toScreenX(lm[16].x) : canvasW * 0.20,
