@@ -108,7 +108,7 @@
       </button>
     </div>
 
-    <div class="my-auto max-w-4xl w-full mx-auto">
+    <div class="my-auto max-w-4xl w-full mx-auto min-h-0 overflow-y-auto">
       <div class="text-center mb-4">
         <h2 class="text-xl sm:text-2xl font-black text-white">Selecione o Plano Corporal</h2>
         <p class="text-xs sm:text-sm text-slate-300 mt-1">Escolha entre Membros Superiores (precisão axial) ou Corpo Inteiro (deslocamento lateral).</p>
@@ -235,6 +235,11 @@
           <div class="p-3 rounded-2xl bg-slate-950/90 border border-slate-800 text-[11px] text-slate-300 leading-relaxed">
             <strong class="text-emerald-300">Gravação Local:</strong> A terapia com o rastreio postural é gravada localmente e fica disponível para download ao encerrar.
           </div>
+        </div>
+
+        <div id="cameraErrorBox" class="hidden p-3 rounded-2xl bg-red-500/10 border border-red-400/60" role="alert">
+          <strong id="cameraErrorTitle" class="block text-xs font-black text-red-300">Não foi possível abrir a câmera</strong>
+          <span id="cameraErrorText" class="block text-[11px] leading-relaxed text-red-200 mt-1"></span>
         </div>
 
         <button id="btnStartSession" type="button"
