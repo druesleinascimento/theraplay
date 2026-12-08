@@ -642,7 +642,12 @@ window.TheraModel = (function () {
     if (state.calibStepIndex === 1) {
       if (axial && axial.nose) {
         const noseCenteredX = Math.abs(axial.nose.normX - 0.5) <= 0.14;
-        const noseZoneY = axial.nose.normY >= 0.22 && axial.nose.normY <= 0.52;
+        // Zona vertical do nariz combinando com a nova silhueta (proporções
+        // da foto do Ueslei): o guia do nariz fica 0,65×span acima dos
+        // ombros, o que na imagem cai em ~0,20 da altura (16:9) a ~0,27
+        // (4:3). O limite antigo (0,22) reprovaria quem encaixasse o nariz
+        // exatamente no guia em tela larga; ampliado para 0,16.
+        const noseZoneY = axial.nose.normY >= 0.16 && axial.nose.normY <= 0.52;
         const headLevel = axial.headRollDeg <= 10;
         stepOk = noseCenteredX && noseZoneY && headLevel;
         anchorPt = { x1: axial.nose.x, y1: axial.nose.y, x2: axial.nose.x, y2: axial.nose.y };
@@ -849,9 +854,11 @@ window.TheraModel = (function () {
       shoulderCenterY: shCenterY,
       shoulderWidthPx: shWidth,
       rElbowX: lm && lm[14] ? toScreenX(lm[14].x) : canvasW * 0.20,
-      rElbowY: lm && lm[14] ? toScreenY(lm[14].y) : canvasH * 0.68,
+      // Reserva na mesma proporção da silhueta nova (foto): cotovelo a
+      // 0,38×largura-dos-ombros abaixo do centro dos ombros.
+      rElbowY: lm && lm[14] ? toScreenY(lm[14].y) : shCenterY + shWidth * 0.38,
       lElbowX: lm && lm[13] ? toScreenX(lm[13].x) : canvasW * 0.80,
-      lElbowY: lm && lm[13] ? toScreenY(lm[13].y) : canvasH * 0.68,
+      lElbowY: lm && lm[13] ? toScreenY(lm[13].y) : shCenterY + shWidth * 0.38,
       rElbowAngleDeg: 90,
       lElbowAngleDeg: 90,
       rWristX: lm && lm[16] ? toScreenX(lm[16].x) : canvasW * 0.20,

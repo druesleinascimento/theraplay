@@ -413,30 +413,51 @@ window.TheraView = (function () {
     const st = model.state.calibStatus;
     const step = model.state.calibStepIndex;
 
+    // Silhueta redesenhada a partir da foto real do Ueslei na postura de
+    // cacto (2026-12-08): todas as posições derivam da linha dos ombros e
+    // da largura entre ombros (span) do próprio desenho, nas proporções
+    // medidas na foto — nada de percentuais soltos da tela. O braço
+    // esquerdo é o espelho do direito.
+    //   cotovelo: 0,72×span para fora e 0,38×span para baixo de cada ombro;
+    //   punho: na vertical do cotovelo, 0,70×span acima da linha dos ombros;
+    //   mão: ~1,00×span acima da linha dos ombros, na vertical do cotovelo;
+    //   nariz: 0,65×span acima da linha dos ombros, sobre o eixo do corpo;
+    //   esterno: 0,24×span abaixo dos ombros — a mesma definição que o
+    //   modelo usa para estimar o ponto (getAxialSkeletonPoints).
     const cx = model.toScreenX(0.5);
     const rShX = model.toScreenX(0.37);
     const lShX = model.toScreenX(0.63);
-    const rElX = model.toScreenX(0.18);
-    const lElX = model.toScreenX(0.82);
-
-    const headTopY = h * 0.24;
-    const noseY = h * 0.37;
-    const neckY = h * 0.45;
+    const span = Math.abs(lShX - rShX);
     const shoulderY = h * 0.50;
-    const sternumY = h * 0.57;
-    const elbowY = h * 0.68;
-    const wristY = h * 0.32;
-    const handY = h * 0.25;
 
-    const headRx = Math.abs(lShX - rShX) * 0.31;
-    const headRy = h * 0.11;
+    const rOut = Math.sign(rShX - cx) || -1;
+    const lOut = Math.sign(lShX - cx) || 1;
+    const rElX = rShX + rOut * span * 0.72;
+    const lElX = lShX + lOut * span * 0.72;
+    const elbowY = shoulderY + span * 0.38;
+    const wristY = shoulderY - span * 0.70;
+
+    const noseY = shoulderY - span * 0.65;
+    // Cabeça (foto): altura total de 1,1×span, com o nariz a 55% da altura
+    // da elipse. Em telas largas (16:9) o span em px é grande e a elipse
+    // proporcional sairia pelo topo do quadro; nesse caso a altura é
+    // limitada ao quadro, mantendo o nariz a 55% da elipse desenhada.
+    const headRy = Math.min(span * 0.55, Math.max(30, (noseY - 4) / 1.1));
+    const headRx = span * 0.31;
+    const headCenterY = noseY - headRy * 0.10;
+    const headTopY = headCenterY - headRy;
+    const neckY = shoulderY - span * 0.14;
+    const sternumY = shoulderY + span * 0.24;
+    // Zona da mão sem sair pelo topo do quadro (a elipse da mão tem
+    // headRy*0.48 de raio vertical).
+    const handY = Math.max(shoulderY - span * 1.00, headRy * 0.48 + 6, 38);
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
     ctx.beginPath();
-    ctx.ellipse(cx, noseY - h * 0.01, headRx, headRy, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, headCenterY, headRx, headRy, 0, 0, Math.PI * 2);
     ctx.fillStyle = st.cervical ? 'rgba(34, 197, 94, 0.14)' : (step === 1 ? 'rgba(250, 204, 21, 0.16)' : 'rgba(148, 163, 184, 0.08)');
     ctx.fill();
     ctx.lineWidth = step === 1 ? 3 : 2;
