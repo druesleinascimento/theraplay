@@ -29,6 +29,11 @@
   let aiLoopTimer = null;
   let wakeLock = null;
 
+  // A5 (auditoria): geração da sessão. Incrementada a cada parada/início;
+  // loops de IA/renderização de uma geração antiga abortam em vez de
+  // sobreviver e disputar a câmera/estado com a sessão nova.
+  let sessionEpoch = 0;
+
   let renderFrameCount = 0;
   let lastPerfUpdate = performance.now();
 
@@ -52,39 +57,165 @@
     return '';
   }
 
-  function startCanvasRecording() {
-    if (!Model.state.recordSession) return;
-    try {
-      const stream = View.getCanvasStream(30);
-      if (!stream || typeof MediaRecorder === 'undefined') return;
+  // =========================================================================
+  // PROTEÇÃO DA GRAVAÇÃO (defeito relatado em 2026-12-08: a gravação
+  // parava sozinha em ~8 segundos e as terapias eram perdidas)
+  // Causas corrigidas:
+  //  1) resizeCanvas mudava o tamanho do canvas no meio da gravação
+  //     (ver guarda em view.js) — o codificador encerrava o vídeo.
+  //  2) O gravador não tinha onerror/onstop de emergência: se parasse
+  //     sozinho, o app seguia exibindo REC e, ao encerrar, os pedaços
+  //     já gravados eram DESCARTADOS em silêncio.
+  // Agora: parada inesperada → alerta visível na hora + reinício
+  // automático aproveitando os pedaços já gravados; um vigilante de 1s
+  // confere se o gravador está vivo durante todo o jogo; e ao encerrar,
+  // mesmo com o gravador já inativo, o que foi gravado é salvo.
+  // =========================================================================
+  let recordingShouldBeActive = false;
+  let recorderWatchdog = null;
+  let recAlertHideTimer = null;
 
-      recordedChunks = [];
+  function showRecordingAlert(show, failed) {
+    const el = document.getElementById('hudRecAlert');
+    if (!el) return;
+    if (recAlertHideTimer) { clearTimeout(recAlertHideTimer); recAlertHideTimer = null; }
+    if (show) {
+      el.textContent = failed
+        ? '⚠ GRAVAÇÃO FALHOU — VERIFIQUE'
+        : '⚠ GRAVAÇÃO INTERROMPIDA — REINICIANDO';
+      el.classList.remove('hidden');
+    } else {
+      // Some 4s depois da retomada: o terapeuta viu o aviso, sem poluir a tela.
+      recAlertHideTimer = setTimeout(() => el.classList.add('hidden'), 4000);
+    }
+  }
+
+  function createAndStartRecorder() {
+    const stream = View.getCanvasStream(30);
+    if (!stream || typeof MediaRecorder === 'undefined') return false;
+    try {
       recorderMimeType = getSupportedVideoMimeType();
       const options = recorderMimeType
         ? { mimeType: recorderMimeType, videoBitsPerSecond: 2500000 }
         : { videoBitsPerSecond: 2500000 };
 
-      mediaRecorder = new MediaRecorder(stream, options);
-      mediaRecorder.ondataavailable = (ev) => {
+      const rec = new MediaRecorder(stream, options);
+      rec.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
           recordedChunks.push(ev.data);
         }
       };
-      mediaRecorder.start(500);
+      rec.onerror = () => {
+        if (recordingShouldBeActive && mediaRecorder === rec) {
+          handleUnexpectedRecorderStop();
+        }
+      };
+      rec.onstop = () => {
+        // Parada pedida pelo app já desligou recordingShouldBeActive
+        // antes (ver stopCanvasRecordingAsync); se ainda está ligada,
+        // foi parada sozinha → tratar como interrupção.
+        if (recordingShouldBeActive && mediaRecorder === rec) {
+          handleUnexpectedRecorderStop();
+        }
+      };
+      const track = stream.getVideoTracks && stream.getVideoTracks()[0];
+      if (track) {
+        track.addEventListener('ended', () => {
+          if (recordingShouldBeActive && mediaRecorder === rec) {
+            handleUnexpectedRecorderStop();
+          }
+        });
+      }
+      mediaRecorder = rec;
+      rec.start(500);
       Model.state.isRecording = true;
+      return true;
     } catch (e) {
-      mediaRecorder = null;
-      recordedChunks = [];
-      Model.state.isRecording = false;
+      return false;
     }
+  }
+
+  function handleUnexpectedRecorderStop() {
+    if (!recordingShouldBeActive) return;
+    // Aposenta o gravador que falhou sem disparar os próprios eventos
+    // de novo (onstop/onerror desligados antes do stop): o stop ainda
+    // entrega o último pedaço via ondataavailable, que é aproveitado.
+    const old = mediaRecorder;
+    mediaRecorder = null;
+    if (old) {
+      old.onstop = null;
+      old.onerror = null;
+      try {
+        if (old.state !== 'inactive') old.stop();
+      } catch (e) {}
+    }
+    Model.state.isRecording = false;
+    showRecordingAlert(true, false);
+    View.updateSessionHud(Model.state);
+    // Reinício imediato, SEM zerar recordedChunks: os pedaços da mesma
+    // sessão continuam sendo aproveitados no vídeo final.
+    if (createAndStartRecorder()) {
+      showRecordingAlert(false, false);
+      View.updateSessionHud(Model.state);
+    } else {
+      showRecordingAlert(true, true);
+    }
+  }
+
+  function startRecorderWatchdog() {
+    if (recorderWatchdog) clearInterval(recorderWatchdog);
+    recorderWatchdog = setInterval(() => {
+      if (!recordingShouldBeActive) return;
+      if (Model.state.phase !== 'playing') return;
+      if (!mediaRecorder || mediaRecorder.state !== 'recording') {
+        handleUnexpectedRecorderStop();
+      }
+    }, 1000);
+  }
+
+  function stopRecorderWatchdog() {
+    if (recorderWatchdog) { clearInterval(recorderWatchdog); recorderWatchdog = null; }
+  }
+
+  function startCanvasRecording() {
+    if (!Model.state.recordSession) return;
+    recordedChunks = [];
+    recordingShouldBeActive = true;
+    if (!createAndStartRecorder()) {
+      // Nunca falhar em silêncio: alerta visível e o vigilante segue
+      // tentando a cada segundo enquanto o jogo estiver rodando.
+      Model.state.isRecording = false;
+      showRecordingAlert(true, true);
+    }
+    startRecorderWatchdog();
+  }
+
+  function assembleRecordedVideo(mimeHint) {
+    if (recordedChunks.length === 0) return;
+    const finalMime = mimeHint || recorderMimeType || 'video/webm';
+    const blob = new Blob(recordedChunks, { type: finalMime });
+    Model.setRecordedVideo(blob, finalMime);
   }
 
   function stopCanvasRecordingAsync(discard = false) {
     return new Promise((resolve) => {
+      // Desliga a intenção ANTES de parar: o onstop do gravador não
+      // pode interpretar a parada pedida como interrupção.
+      recordingShouldBeActive = false;
+      stopRecorderWatchdog();
+      showRecordingAlert(false, false);
       Model.state.isRecording = false;
+
       if (!mediaRecorder || mediaRecorder.state === 'inactive') {
         mediaRecorder = null;
-        if (discard) recordedChunks = [];
+        // Correção do defeito: antes, se o gravador já tivesse parado
+        // sozinho, este caminho resolvia SEM montar o vídeo — os
+        // pedaços gravados eram perdidos em silêncio. Agora salvamos
+        // tudo o que foi gravado até a interrupção.
+        try {
+          if (!discard) assembleRecordedVideo();
+        } catch (e) {}
+        recordedChunks = [];
         resolve();
         return;
       }
@@ -94,11 +225,7 @@
 
       rec.onstop = () => {
         try {
-          if (!discard && recordedChunks.length > 0) {
-            const finalMime = rec.mimeType || recorderMimeType || 'video/webm';
-            const blob = new Blob(recordedChunks, { type: finalMime });
-            Model.setRecordedVideo(blob, finalMime);
-          }
+          if (!discard) assembleRecordedVideo(rec.mimeType);
         } catch (e) {} finally {
           recordedChunks = [];
           resolve();
@@ -108,6 +235,9 @@
       try {
         rec.stop();
       } catch (e) {
+        try {
+          if (!discard) assembleRecordedVideo(rec.mimeType);
+        } catch (err) {}
         recordedChunks = [];
         resolve();
       }
@@ -296,7 +426,8 @@
   function goToPostureScreen() {
     if (inputPatientEl) {
       inputPatientEl.blur();
-      Model.state.patientName = inputPatientEl.value.trim() || 'Paciente';
+      // C2 (defesa em profundidade): sem < > e no máximo 40 caracteres.
+      Model.state.patientName = inputPatientEl.value.replace(/[<>]/g, '').trim().slice(0, 40) || 'Paciente';
     }
     window.scrollTo(0, 0);
     View.showScreen('screen-posture');
@@ -369,8 +500,18 @@
     document.getElementById('settingsModal').classList.remove('hidden');
   }
 
+  // Gravação ligada por padrão (comportamento original, restaurado a
+  // pedido do Ueslei): o TCLE é assinado no papel, fora do app, para
+  // todos os pacientes — sem confirmação nem trava a cada sessão.
+  // Aqui apenas sincronizamos o estado com a checkbox dos Ajustes.
+  function syncRecordingSettingFromCheckbox() {
+    const chk = document.getElementById('chkRecordSession');
+    if (chk) Model.state.recordSession = chk.checked;
+    return Model.state.recordSession;
+  }
+
   function closeSettingsModal() {
-    Model.state.recordSession = document.getElementById('chkRecordSession').checked;
+    syncRecordingSettingFromCheckbox();
     Model.state.mirror = document.getElementById('chkMirror').checked;
     Model.state.audioEnabled = document.getElementById('chkAudio').checked;
     Model.state.projectorMode = document.getElementById('chkProjector').checked;
@@ -513,15 +654,20 @@
   // HARDWARE, CÂMERA HD E MEDIAPIPE POSE FULL
   // =========================================================================
   function stopCameraStreamSafe() {
+    // A5: captura o stream a parar numa variável local e desvincula na
+    // hora. O release adiado (90 ms) NÃO pode ler a global depois — se uma
+    // nova sessão começar na janela, ele pararia o stream novo.
+    const streamToStop = mediaStream;
+    mediaStream = null;
+
     const release = () => {
       try {
-        if (mediaStream) {
-          mediaStream.getTracks().forEach(t => {
+        if (streamToStop) {
+          streamToStop.getTracks().forEach(t => {
             try { t.stop(); } catch (e) {}
           });
-          mediaStream = null;
         }
-        if (videoEl) {
+        if (videoEl && videoEl.srcObject === streamToStop) {
           videoEl.pause();
           videoEl.srcObject = null;
         }
@@ -536,6 +682,11 @@
   }
 
   function stopAllLoopsAndHardware() {
+    // Rede de segurança da gravação: nenhuma parada de hardware pode
+    // deixar o vigilante achando que a gravação deveria estar ativa.
+    recordingShouldBeActive = false;
+    stopRecorderWatchdog();
+    sessionEpoch += 1;
     Model.state.phase = 'idle';
     isStartingArena = false;
     if (timerInterval) {
@@ -585,6 +736,9 @@
     }
     if (!poseInstance) {
       poseInstance = new Pose({
+        // A3: WASM/modelos são carregados por esta URL em tempo de execução
+        // (a API do MediaPipe não aceita SRI para esses arquivos). O script
+        // principal pose.js, fixado na mesma versão, tem SRI no index.html.
         locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${file}`
       });
       poseInstance.setOptions({
@@ -613,7 +767,7 @@
       return;
     }
 
-    Model.state.recordSession = document.getElementById('chkRecordSession').checked;
+    syncRecordingSettingFromCheckbox();
     Model.state.projectorMode = document.getElementById('chkProjector').checked;
     Model.state.mirror = document.getElementById('chkMirror').checked;
     Model.state.audioEnabled = document.getElementById('chkAudio').checked;
@@ -700,6 +854,10 @@
   // FASE 1: CALIBRAÇÃO (5 ETAPAS MMSS OU RASTREIO BÁSICO CORPO INTEIRO)
   // =========================================================================
   function beginCalibrationPhase() {
+    // A5: nova geração de sessão — qualquer loop antigo que ainda esteja
+    // aguardando algo aborta na próxima checagem de época.
+    sessionEpoch += 1;
+    const epoch = sessionEpoch;
     const st = Model.state;
     st.phase = 'calibrating';
     st.smoothedLandmarks = null;
@@ -730,11 +888,12 @@
     View.updateCalibrationProgress(0, st.calibStatus.hint, false);
 
     requestAnimationFrame(() => {
+      if (epoch !== sessionEpoch) return;
       View.resizeCanvas(Model, videoEl);
       if (renderFrameId) cancelAnimationFrame(renderFrameId);
       if (aiLoopTimer) clearTimeout(aiLoopTimer);
-      renderLoop();
-      aiLoop();
+      renderLoop(epoch);
+      aiLoop(epoch);
     });
   }
 
@@ -820,7 +979,10 @@
   // =========================================================================
   // LOOPS DE IA E RENDERIZAÇÃO SINCRONIZADA
   // =========================================================================
-  async function aiLoop() {
+  async function aiLoop(epoch) {
+    // A5: cadeia de uma geração antiga morre aqui, mesmo que o clearTimeout
+    // da parada não a tenha alcançado (ela estava aguardando o pose.send).
+    if (epoch !== undefined && epoch !== sessionEpoch) return;
     if (Model.state.phase !== 'calibrating' && Model.state.phase !== 'playing') return;
     if (!isProcessingFrame && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
       isProcessingFrame = true;
@@ -833,13 +995,15 @@
         isProcessingFrame = false;
       }
     }
+    if (epoch !== undefined && epoch !== sessionEpoch) return;
     if (Model.state.phase === 'calibrating' || Model.state.phase === 'playing') {
-      aiLoopTimer = setTimeout(aiLoop, Model.state.ecoThrottle ? 40 : 22);
+      aiLoopTimer = setTimeout(() => aiLoop(epoch), Model.state.ecoThrottle ? 40 : 22);
     }
   }
 
-  function renderLoop() {
+  function renderLoop(epoch) {
     const st = Model.state;
+    if (epoch !== undefined && epoch !== sessionEpoch) return;
     if (st.phase !== 'calibrating' && st.phase !== 'playing') return;
 
     const now = performance.now();
@@ -887,14 +1051,14 @@
             Model.capturePosturalBaseline('Rastreio Básico Corpo Inteiro (Cabeça, Tronco e Membros)', dim.w, dim.h);
             View.playTone(st.audioEnabled, [523.25, 659.25, 880], 'sine', 0.06, 0.14);
             unlockAndStartGameplay();
-            renderFrameId = requestAnimationFrame(renderLoop);
+            renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
             return;
           }
         } else {
           st.calibHoldStart = 0;
           View.updateCalibrationProgress(0, evalRes.hint, false);
         }
-        renderFrameId = requestAnimationFrame(renderLoop);
+        renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
         return;
       }
 
@@ -926,7 +1090,7 @@
 
           if (allFinished) {
             unlockAndStartGameplay();
-            renderFrameId = requestAnimationFrame(renderLoop);
+            renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
             return;
           }
         }
@@ -936,7 +1100,7 @@
         View.updateCalibrationProgress(basePct, evalRes.hint, false);
       }
 
-      renderFrameId = requestAnimationFrame(renderLoop);
+      renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
       return;
     }
 
@@ -951,7 +1115,7 @@
         }
       }
       View.renderArenaFrame(Model, videoEl, personDetected, null);
-      renderFrameId = requestAnimationFrame(renderLoop);
+      renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
       return;
     }
 
@@ -978,7 +1142,7 @@
       }
     });
 
-    renderFrameId = requestAnimationFrame(renderLoop);
+    renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
   }
 
   window.addEventListener('resize', () => {

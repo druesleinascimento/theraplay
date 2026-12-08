@@ -9,8 +9,12 @@
   <meta name="theme-color" content="#052e16" />
   <title>TheraPlay — Fisioterapia Interativa</title>
 
+  <!-- A3 (auditoria): o MediaPipe tem versão fixada e SRI (integrity) abaixo.
+       O Tailwind Play CDN não tem versão fixada nem suporta SRI de forma
+       confiável (script JIT sem versão) — risco registrado na auditoria;
+       a eliminação dos CDNs (assets locais) segue como pendência. -->
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk" crossorigin="anonymous"></script>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body class="text-slate-100 bg-gradient-to-br from-emerald-950 via-slate-950 to-green-950 overflow-hidden">
@@ -77,7 +81,7 @@
         <label for="inputPatient" class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-1.5">
           Identificação do Paciente
         </label>
-        <input id="inputPatient" type="text" placeholder="Ex.: João S. / Paciente 04"
+        <input id="inputPatient" type="text" maxlength="40" placeholder="Ex.: João S. / Paciente 04"
           class="w-full px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-sm font-semibold text-white placeholder-slate-500" />
       </div>
 
@@ -297,6 +301,7 @@
           <span>REC</span>
         </span>
         <span id="hudEcoBadge" class="hidden px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400 text-[10px] font-extrabold text-amber-300">ECO</span>
+        <span id="hudRecAlert" class="hidden px-2 py-0.5 rounded-md bg-red-600/40 border border-red-400 text-[10px] font-black text-red-100">⚠ GRAVAÇÃO INTERROMPIDA — REINICIANDO</span>
       </div>
 
       <div class="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-950/85 border border-slate-700/80">
@@ -485,7 +490,7 @@
           <label class="flex items-center justify-between p-3 rounded-2xl bg-slate-950 border border-slate-800 cursor-pointer">
             <div>
               <div class="text-xs font-extrabold text-white">Gravar Vídeo da Sessão</div>
-              <div class="text-[11px] text-slate-400">Gera arquivo local para salvar ao final</div>
+              <div class="text-[11px] text-slate-400">Ligada por padrão: a gravação é recurso terapêutico, avaliativo e comparativo. O vídeo leva o nome do paciente na imagem e no arquivo, para organizar e comparar as sessões. Grave apenas pacientes com TCLE assinado.</div>
             </div>
             <input id="chkRecordSession" type="checkbox" checked class="w-5 h-5 accent-sky-500" />
           </label>
@@ -531,7 +536,7 @@
         <div class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1.5 leading-relaxed text-slate-300">
           <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">Privacidade e Processamento Local</div>
           <p class="text-[11px]">
-            O rastreamento biomecânico e a gravação opcional da terapia ocorrem 100% localmente na memória do dispositivo. Nenhum vídeo ou imagem é enviado para servidores externos; o arquivo só é salvo se o terapeuta clicar em "Salvar Vídeo" ao final.
+            O rastreamento biomecânico e a gravação opcional da terapia são processados localmente no dispositivo: nenhum vídeo, imagem ou relatório é enviado para servidores externos, e o vídeo só é salvo se o terapeuta clicar em "Salvar Vídeo" ao final. Importante: para ABRIR o TheraPlay é preciso internet, pois as bibliotecas (MediaPipe e Tailwind) são baixadas de CDNs no carregamento da página — sem conexão, o jogo não inicia. A gravação de vídeo vem ligada por padrão, como recurso terapêutico, avaliativo e comparativo — grave apenas pacientes com TCLE assinado autorizando o uso de imagem. O histórico guarda apenas iniciais + código da sessão (sem nome), por no máximo 30 dias, neste aparelho.
           </p>
         </div>
 
@@ -560,6 +565,7 @@
           </button>
         </div>
       </div>
+      <p class="text-[11px] text-slate-400 mt-2">Os dados ficam apenas neste aparelho, sem o nome do paciente (só iniciais e código da sessão), e são apagados automaticamente após 30 dias. Use "Limpar" para apagar tudo agora.</p>
       <div id="historyList" class="mt-3 space-y-2 overflow-y-auto text-xs"></div>
     </div>
   </div>

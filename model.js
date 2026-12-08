@@ -126,6 +126,7 @@ window.TheraModel = (function () {
     cameraFacing: 'user',
     targetScale: 0.098,
     recordSession: true,
+    sessionCode: '',
     projectorMode: false,
     mirror: true,
     audioEnabled: true,
@@ -187,7 +188,8 @@ window.TheraModel = (function () {
       rWristX: 0,
       rWristY: 0,
       lWristX: 0,
-      lWristY: 0
+      lWristY: 0,
+      geomNorm: null
     },
 
     score: 0,
@@ -283,21 +285,39 @@ window.TheraModel = (function () {
     };
   }
 
+  // Código de sessão: identificador ADICIONAL da sessão, usado junto ao
+  // nome do paciente na marca d'água e no nome do arquivo do vídeo, e no
+  // histórico salvo (A2). Não substitui o nome do paciente.
+  function ensureSessionCode() {
+    if (!state.sessionCode) {
+      const now = new Date();
+      const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+      const suffix = (Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36)).toUpperCase().slice(-4);
+      state.sessionCode = `TP-${ymd}-${suffix}`;
+    }
+    return state.sessionCode;
+  }
+
   function setRecordedVideo(blob, mimeType) {
     clearRecordedVideo();
     if (!blob || blob.size === 0) return;
 
     const ext = (mimeType && mimeType.toLowerCase().includes('mp4')) ? 'mp4' : 'webm';
+    // Nome do paciente no nome do arquivo (comportamento original,
+    // restaurado a pedido do Ueslei): ele organiza e compara as gravações
+    // por paciente — todos com TCLE assinado. O código da sessão entra
+    // apenas como complemento, sem substituir o nome.
     const safePatient = (state.patientName || 'Paciente')
       .trim()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-zA-Z0-9_-]+/g, '_')
       .replace(/^_+|_+$/g, '') || 'Paciente';
+    const sessionCode = ensureSessionCode();
 
     const now = new Date();
     const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}h${String(now.getMinutes()).padStart(2, '0')}`;
-    const filename = `TheraPlay_${safePatient}_${stamp}.${ext}`;
+    const filename = `TheraPlay_${safePatient}_${sessionCode}_${stamp}.${ext}`;
     const sizeMb = Math.max(0.1, blob.size / (1024 * 1024)).toFixed(1);
 
     state.recordedVideo = {
@@ -331,6 +351,69 @@ window.TheraModel = (function () {
 
   function toScreenY(normY) {
     return state.drawRect.y + normY * state.drawRect.h;
+  }
+
+  // A6 (auditoria): a baseline postural também é guardada em coordenadas
+  // normalizadas (0–1). Se a geometria mudar no meio da sessão (resize,
+  // girar o aparelho, tela cheia, projetor), os pixels são recalculados a
+  // partir das coordenadas normalizadas em vez de comparar contra uma
+  // baseline de outra geometria.
+  function toNormX(px) {
+    const r = state.drawRect;
+    const t = (px - r.x) / (r.w || 1);
+    return state.mirror ? 1 - t : t;
+  }
+
+  function toNormY(py) {
+    const r = state.drawRect;
+    return (py - r.y) / (r.h || 1);
+  }
+
+  function storeBaselineNorm() {
+    const b = state.baseline;
+    if (!b.calibrated) {
+      b.geomNorm = null;
+      return;
+    }
+    b.geomNorm = {
+      nose: { x: toNormX(b.noseX), y: toNormY(b.noseY) },
+      sternum: { x: toNormX(b.sternumX), y: toNormY(b.sternumY) },
+      rShoulder: { x: toNormX(b.rShoulderX), y: toNormY(b.rShoulderY) },
+      lShoulder: { x: toNormX(b.lShoulderX), y: toNormY(b.lShoulderY) },
+      rElbow: { x: toNormX(b.rElbowX), y: toNormY(b.rElbowY) },
+      lElbow: { x: toNormX(b.lElbowX), y: toNormY(b.lElbowY) },
+      rWrist: { x: toNormX(b.rWristX), y: toNormY(b.rWristY) },
+      lWrist: { x: toNormX(b.lWristX), y: toNormY(b.lWristY) },
+      shoulderWidthNorm: b.shoulderWidthPx / (state.drawRect.w || 1),
+      axialDistNorm: b.axialDistPx / (state.drawRect.h || 1)
+    };
+  }
+
+  function refreshBaselineGeometry() {
+    const b = state.baseline;
+    const n = b.geomNorm;
+    if (!b.calibrated || !n) return false;
+    b.noseX = toScreenX(n.nose.x);
+    b.noseY = toScreenY(n.nose.y);
+    b.sternumX = toScreenX(n.sternum.x);
+    b.sternumY = toScreenY(n.sternum.y);
+    b.rShoulderX = toScreenX(n.rShoulder.x);
+    b.rShoulderY = toScreenY(n.rShoulder.y);
+    b.lShoulderX = toScreenX(n.lShoulder.x);
+    b.lShoulderY = toScreenY(n.lShoulder.y);
+    b.rElbowX = toScreenX(n.rElbow.x);
+    b.rElbowY = toScreenY(n.rElbow.y);
+    b.lElbowX = toScreenX(n.lElbow.x);
+    b.lElbowY = toScreenY(n.lElbow.y);
+    b.rWristX = toScreenX(n.rWrist.x);
+    b.rWristY = toScreenY(n.rWrist.y);
+    b.lWristX = toScreenX(n.lWrist.x);
+    b.lWristY = toScreenY(n.lWrist.y);
+    b.shoulderCenterX = (b.rShoulderX + b.lShoulderX) / 2;
+    b.shoulderCenterY = (b.rShoulderY + b.lShoulderY) / 2;
+    b.shoulderWidthPx = Math.max(1, Math.round(n.shoulderWidthNorm * (state.drawRect.w || 1)));
+    b.axialDistPx = Math.max(40, n.axialDistNorm * (state.drawRect.h || 1));
+    return true;
   }
 
   function getProportionalTargetRadius(canvasW, canvasH) {
@@ -371,11 +454,20 @@ window.TheraModel = (function () {
       lm.x >= 0.01 && lm.x <= 0.99 && lm.y >= 0.01 && lm.y <= 0.99;
   }
 
+  // C1 (auditoria): os landmarks do MediaPipe são normalizados por eixo
+  // (x ÷ largura, y ÷ altura), o que distorce ângulos calculados direto
+  // nesse espaço. Convertemos os três pontos para coordenadas de tela
+  // (toScreenX/toScreenY, que usam a drawRect com o aspecto real do vídeo)
+  // antes de calcular — assim o grau exibido corresponde ao ângulo no plano
+  // da imagem. Todos os chamadores passam landmarks normalizados.
   function computeJointAngleDeg(a, b, c) {
-    const v1x = a.x - b.x;
-    const v1y = a.y - b.y;
-    const v2x = c.x - b.x;
-    const v2y = c.y - b.y;
+    const ax = toScreenX(a.x), ay = toScreenY(a.y);
+    const bx = toScreenX(b.x), by = toScreenY(b.y);
+    const cx = toScreenX(c.x), cy = toScreenY(c.y);
+    const v1x = ax - bx;
+    const v1y = ay - by;
+    const v2x = cx - bx;
+    const v2y = cy - by;
     const mag1 = Math.hypot(v1x, v1y);
     const mag2 = Math.hypot(v2x, v2y);
     if (mag1 < 1e-5 || mag2 < 1e-5) return 0;
@@ -578,9 +670,9 @@ window.TheraModel = (function () {
         if (!sternumZoneY) {
           hint = 'Enquadre o tórax na silhueta para localizar o esterno.';
         } else if (plumbOffsetPx > maxPlumbTolPx) {
-          hint = 'Alinhe o centro do peito (esterno) exatamente na vertical abaixo do nariz.';
+          hint = 'Alinhe o centro do peito (ponto de referência estimado entre os ombros) na vertical abaixo do nariz.';
         } else {
-          hint = 'Eixo Nariz ↔ Esterno em prumo! Mantenha imóvel para travar o tórax...';
+          hint = 'Eixo Nariz ↔ Referência do Tórax em prumo! Mantenha imóvel para travar o tórax...';
         }
       } else {
         hint = 'Mostre os ombros e o tórax para rastrear o esterno.';
@@ -714,6 +806,7 @@ window.TheraModel = (function () {
       state.calibStatus.allRequiredOk = true;
       state.baseline.calibrated = true;
       state.baseline.method = 'Bloqueio Sequencial em 5 Etapas';
+      storeBaselineNorm();
       return true;
     }
 
@@ -764,8 +857,10 @@ window.TheraModel = (function () {
       rWristX: lm && lm[16] ? toScreenX(lm[16].x) : canvasW * 0.20,
       rWristY: lm && lm[16] ? toScreenY(lm[16].y) : canvasH * 0.28,
       lWristX: lm && lm[15] ? toScreenX(lm[15].x) : canvasW * 0.80,
-      lWristY: lm && lm[15] ? toScreenY(lm[15].y) : canvasH * 0.28
+      lWristY: lm && lm[15] ? toScreenY(lm[15].y) : canvasH * 0.28,
+      geomNorm: null
     };
+    storeBaselineNorm();
   }
 
   function evaluateLivePosturalCompensations(landmarks) {
@@ -777,6 +872,9 @@ window.TheraModel = (function () {
       state.livePostureWarning = '';
       return;
     }
+
+    // A6: revalida a baseline contra a geometria atual antes de comparar.
+    refreshBaselineGeometry();
 
     const now = performance.now();
     const axial = getAxialSkeletonPoints(landmarks);
@@ -802,14 +900,16 @@ window.TheraModel = (function () {
       }
 
       const trunkShiftX = Math.abs(axial.sternum.x - state.baseline.sternumX);
-      const trunkLatDeg = Math.round((Math.atan2(trunkShiftX, shWidth * 1.4) * 180) / Math.PI);
+      // A4 (auditoria): isto é um ÍNDICE ad hoc (deslocamento ÷ largura dos
+      // ombros × 1,4), não um ângulo anatômico de tronco. Não usar "°".
+      const trunkLatIndex = Math.round((Math.atan2(trunkShiftX, shWidth * 1.4) * 180) / Math.PI);
       if (trunkShiftX > shWidth * 0.17) {
-        if (trunkLatDeg > pm.trunkMaxLateralDeg) pm.trunkMaxLateralDeg = trunkLatDeg;
+        if (trunkLatIndex > pm.trunkMaxLateralDeg) pm.trunkMaxLateralDeg = trunkLatIndex;
         if (now - cd.trunkLat > 2200) {
           cd.trunkLat = now;
           pm.trunkLateralEpisodes += 1;
         }
-        warnings.push(`Inclinação lateral de tronco (${trunkLatDeg}°)`);
+        warnings.push(`Desvio lateral de tronco (índice ${trunkLatIndex})`);
       }
 
       if (isPointVisible(landmarks, 11, 0.48) && isPointVisible(landmarks, 12, 0.48)) {
@@ -823,7 +923,9 @@ window.TheraModel = (function () {
             cd.trunkAnt = now;
             pm.trunkAnteriorEpisodes += 1;
           }
-          warnings.push('Compensação anterior de tronco (mantenha costas apoiadas)');
+          // A4: esta métrica mede expansão aparente da largura dos ombros +
+          // queda do ponto de referência do tórax — não inclinação anterior.
+          warnings.push('Possível aproximação anterior do tronco (índice por largura dos ombros — mantenha costas apoiadas)');
         }
       }
     }
@@ -903,6 +1005,8 @@ window.TheraModel = (function () {
 
   function resetSessionState() {
     clearRecordedVideo();
+    state.sessionCode = '';
+    ensureSessionCode();
     state.score = 0;
     state.targetCount = 0;
     state.target = null;
@@ -1382,6 +1486,56 @@ window.TheraModel = (function () {
     return (!arr || arr.length === 0) ? 0 : Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
   }
 
+  // A2 (auditoria): histórico local minimizado — sem nome do paciente,
+  // no máximo 10 sessões e expiração automática em 30 dias.
+  const HISTORY_KEY = 'theraplay_sessions_v1';
+  const HISTORY_MAX_ITEMS = 10;
+  const HISTORY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+  function getPatientInitials(name) {
+    const parts = (name || '').trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return '';
+    const first = parts[0].charAt(0).toUpperCase();
+    const last = parts.length > 1 ? parts[parts.length - 1].charAt(0).toUpperCase() : '';
+    return last ? `${first}.${last}.` : `${first}.`;
+  }
+
+  function getPatientStorageLabel() {
+    const initials = getPatientInitials(state.patientName);
+    const code = ensureSessionCode();
+    return initials ? `${initials} • ${code}` : code;
+  }
+
+  function redactReportForStorage(reportText) {
+    const name = (state.patientName || '').trim();
+    if (!name) return reportText;
+    return reportText.split(name).join(getPatientStorageLabel());
+  }
+
+  function pruneHistoryList(list) {
+    const nowTs = Date.now();
+    return (Array.isArray(list) ? list : [])
+      .filter(item => item && (typeof item.ts !== 'number' || nowTs - item.ts <= HISTORY_TTL_MS))
+      .slice(0, HISTORY_MAX_ITEMS);
+  }
+
+  function saveHistoryEntry(entry, reportText, dateStr) {
+    try {
+      const list = pruneHistoryList(JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'));
+      list.unshift({
+        ts: Date.now(),
+        date: dateStr,
+        patient: getPatientStorageLabel(),
+        score: entry.score,
+        avgMs: entry.avgMs,
+        symmetry: entry.symmetry,
+        crossings: entry.crossings,
+        report: redactReportForStorage(reportText)
+      });
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_MAX_ITEMS)));
+    } catch (e) {}
+  }
+
   function buildAndSaveReport() {
     const elapsedSec = Math.max(1, state.durationSec - Math.max(0, state.remainingSec));
     const avgAll = avg(state.metrics.reactionTimesAll);
@@ -1410,19 +1564,7 @@ INDICADORES DE DESLOCAMENTO LATERAL E AGILIDADE:
 - Deslocamentos para Lado Esquerdo: ${state.metrics.hitsLeft} acertos (Tempo médio: ${avgLeft ? avgLeft + ' ms' : 'N/A'})
 - Índice de Simetria Lateral (Dir. vs. Esq.): ${totalSideHits ? symmetryPct + '%' : 'N/A'}`;
 
-      try {
-        const list = JSON.parse(localStorage.getItem('theraplay_sessions_v1') || '[]');
-        list.unshift({
-          date: dateStr,
-          patient: displayPatient,
-          score: state.score,
-          avgMs: avgAll,
-          symmetry: symmetryPct,
-          crossings: state.score,
-          report: reportText
-        });
-        localStorage.setItem('theraplay_sessions_v1', JSON.stringify(list.slice(0, 50)));
-      } catch (e) {}
+      saveHistoryEntry({ score: state.score, avgMs: avgAll, symmetry: symmetryPct, crossings: state.score }, reportText, dateStr);
 
       return {
         score: state.score,
@@ -1461,18 +1603,19 @@ INDICADORES DE DESLOCAMENTO LATERAL E AGILIDADE:
 
     const posturalBlock = [
       'ANÁLISE POSTURAL E COMPENSAÇÕES INTRA-SESSÃO (EIXO AXIAL + MMSS):',
+      'Nota: as métricas posturais abaixo são ÍNDICES estimados por câmera 2D, sem validação clínica/goniométrica. O ponto de referência do tórax é estimado entre os ombros (não é o esterno anatômico) e os índices de tronco não são ângulos anatômicos.',
       `- Cabeça / Cervical (Lateralidade): ${pm.headTiltEpisodes} episódio(s) de inclinação lateral (Média: ${avgHeadDeg ? avgHeadDeg + '°' : '0°'} | Máx: ${pm.headMaxTiltDeg}°)`,
-      `- Tronco (Inclinação Lateral): ${pm.trunkLateralEpisodes} episódio(s) de desvio lateral do eixo Nariz-Esterno (Máx: ${pm.trunkMaxLateralDeg}°)`,
-      `- Tronco (Compensação Anterior Sentado): ${pm.trunkAnteriorEpisodes} episódio(s) de anteriorização do tronco (Máx: ${pm.trunkMaxAnteriorPct}%)`,
+      `- Tronco (Desvio Lateral — índice, não ângulo): ${pm.trunkLateralEpisodes} episódio(s) de desvio lateral do eixo Nariz–Referência do Tórax (Índice máx: ${pm.trunkMaxLateralDeg} un. arb.)`,
+      `- Tronco (Aproximação Anterior — índice): ${pm.trunkAnteriorEpisodes} episódio(s) — índice = expansão aparente da largura dos ombros + queda do ponto de referência do tórax, NÃO inclinação anterior medida (Índice máx: ${pm.trunkMaxAnteriorPct}%)`,
       `- Ombros (Elevação Compensatória): Dir. ${pm.shoulderElevRightEpisodes}x | Esq. ${pm.shoulderElevLeftEpisodes}x (Elevação máx: ${pm.shoulderMaxElevPct}%)`,
-      `- Cotovelos (Extensão média no alcance): Dir. ${avgElbowR ? avgElbowR + '°' : 'N/A'} | Esq. ${avgElbowL ? avgElbowL + '°' : 'N/A'}`,
+      `- Cotovelos (Extensão média no alcance, plano da imagem): Dir. ${avgElbowR ? avgElbowR + '°' : 'N/A'} | Esq. ${avgElbowL ? avgElbowL + '°' : 'N/A'}`,
       `- Mãos / Punhos (Desvio radial/ulnar): Dir. ${pm.wristDevRightEpisodes}x | Esq. ${pm.wristDevLeftEpisodes}x (Desvio máx: ${pm.wristMaxDevDeg}°)`
     ].join('\n');
 
     const reportText = `RELATÓRIO DE INTERVENÇÃO FISIOTERAPÊUTICA INTERATIVA (THERAPLAY)
 Data/Hora: ${dateStr}
 Paciente: ${displayPatient}
-Enquadramento: Membros Superiores (Bloqueio Cervical/Nariz, Torácico/Esterno, Ombros, Cotovelos e Mãos)
+Enquadramento: Membros Superiores (Bloqueio Cervical/Nariz, Torácico — ponto de referência estimado entre os ombros, Ombros, Cotovelos e Mãos)
 Calibração Postural Pré-Sessão: ${calibSummary}
 Tempo Efetivo de Atividade: ${elapsedSec}s (Configurado: ${state.durationSec}s)
 
@@ -1482,25 +1625,13 @@ INDICADORES BIOMECÂNICOS E VISOMOTORES:
 - Desempenho Mão Direita: ${state.metrics.hitsRight} acertos (Reação média: ${avgRight ? avgRight + ' ms' : 'N/A'})
 - Desempenho Mão Esquerda: ${state.metrics.hitsLeft} acertos (Reação média: ${avgLeft ? avgLeft + ' ms' : 'N/A'})
 - Índice de Simetria Bilateral: ${totalSideHits ? symmetryPct + '%' : 'N/A'}
-- Cruzamentos de Linha Média (Nariz ↔ Esterno): ${state.metrics.midlineCrossings}
+- Cruzamentos de Linha Média (Nariz ↔ Referência do Tórax): ${state.metrics.midlineCrossings}
 - Tentativas com Mão Incorreta (Bloqueadas): ${state.metrics.wrongLimbAttempts}
 - Distribuição Espacial: Sup. Esq (${z.supEsq}) | Sup. Dir (${z.supDir}) | Inf. Esq (${z.infEsq}) | Inf. Dir (${z.infDir})
 
 ${posturalBlock}`;
 
-    try {
-      const list = JSON.parse(localStorage.getItem('theraplay_sessions_v1') || '[]');
-      list.unshift({
-        date: dateStr,
-        patient: displayPatient,
-        score: state.score,
-        avgMs: avgAll,
-        symmetry: symmetryPct,
-        crossings: state.metrics.midlineCrossings,
-        report: reportText
-      });
-      localStorage.setItem('theraplay_sessions_v1', JSON.stringify(list.slice(0, 50)));
-    } catch (e) {}
+    saveHistoryEntry({ score: state.score, avgMs: avgAll, symmetry: symmetryPct, crossings: state.metrics.midlineCrossings }, reportText, dateStr);
 
     return {
       score: state.score,
@@ -1519,7 +1650,13 @@ ${posturalBlock}`;
 
   function getHistory() {
     try {
-      return JSON.parse(localStorage.getItem('theraplay_sessions_v1') || '[]');
+      const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+      const pruned = pruneHistoryList(raw);
+      // Limpeza na abertura: regrava já sem os itens expirados/excedentes.
+      if (pruned.length !== (Array.isArray(raw) ? raw.length : 0)) {
+        try { localStorage.setItem(HISTORY_KEY, JSON.stringify(pruned)); } catch (e) {}
+      }
+      return pruned;
     } catch (e) {
       return [];
     }
@@ -1527,7 +1664,7 @@ ${posturalBlock}`;
 
   function clearHistory() {
     try {
-      localStorage.removeItem('theraplay_sessions_v1');
+      localStorage.removeItem(HISTORY_KEY);
     } catch (e) {}
   }
 
@@ -1538,6 +1675,8 @@ ${posturalBlock}`;
     state,
     clearRecordedVideo,
     setRecordedVideo,
+    ensureSessionCode,
+    refreshBaselineGeometry,
     updateDrawRect,
     toScreenX,
     toScreenY,

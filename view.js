@@ -261,6 +261,18 @@ window.TheraView = (function () {
   }
 
   function resizeCanvas(model, videoEl) {
+    // DEFEITO DA GRAVAÇÃO (~8s): NUNCA redimensionar o canvas enquanto
+    // grava. Mudar canvas.width/height no meio de uma gravação
+    // MediaRecorder encerra/trunca o vídeo — o codificador (MP4/H.264
+    // no Android) não aceita troca de resolução no meio do fluxo. No
+    // celular, o evento de resize dispara sozinho poucos segundos após
+    // o início (tela cheia assentando, barra do navegador, dock), e era
+    // isso que matava a gravação da sessão. Durante a gravação, mantemos
+    // o tamanho atual e devolvemos as dimensões vigentes; o resize volta
+    // a valer normalmente na calibração e na próxima sessão.
+    if (model.state && model.state.isRecording) {
+      return { w: canvasEl.width, h: canvasEl.height };
+    }
     const arena = document.getElementById('screen-arena');
     const rect = arena.getBoundingClientRect();
     const w = rect.width || window.innerWidth;
@@ -270,6 +282,11 @@ window.TheraView = (function () {
     canvasEl.height = Math.max(270, Math.floor(h * scale));
     model.state.perf.canvasRenderRes = `${canvasEl.width}×${canvasEl.height}`;
     model.updateDrawRect(canvasEl.width, canvasEl.height, videoEl.videoWidth, videoEl.videoHeight);
+    // A6: geometria mudou → baseline em pixels é recalculada das
+    // coordenadas normalizadas guardadas na captura.
+    if (typeof model.refreshBaselineGeometry === 'function') {
+      model.refreshBaselineGeometry();
+    }
     if (model.state.target) {
       model.state.target.r = model.getProportionalTargetRadius(canvasEl.width, canvasEl.height);
     }
@@ -620,8 +637,12 @@ window.TheraView = (function () {
 
   function drawClinicalVideoWatermark(state, w, h) {
     if (!state.isRecording) return;
+    // Marca d'água com o nome do paciente (comportamento original,
+    // restaurado a pedido do Ueslei): a gravação é recurso terapêutico,
+    // avaliativo e comparativo, e todos os pacientes têm TCLE assinado.
+    // O código da sessão entra apenas como complemento.
     const patient = (state.patientName && state.patientName.trim()) ? state.patientName.trim() : 'Paciente';
-    const stampText = `TheraPlay • ${patient} • Tempo: ${formatTime(state.remainingSec)} • Acertos: ${state.score}`;
+    const stampText = `TheraPlay • ${patient} • Sessão ${state.sessionCode || ''} • Tempo: ${formatTime(state.remainingSec)} • Acertos: ${state.score}`;
 
     ctx.save();
     ctx.font = '700 11px system-ui, sans-serif';
@@ -1021,6 +1042,18 @@ window.TheraView = (function () {
     document.getElementById('perfModal').classList.remove('hidden');
   }
 
+  // C2 (auditoria): escape de dados do usuário antes de interpolar em
+  // innerHTML — o nome do paciente é campo livre e ficava salvo/executável
+  // como HTML no histórico (XSS armazenado).
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   function renderHistoryModal(list, onCopyItem) {
     const container = document.getElementById('historyList');
     if (list.length === 0) {
@@ -1029,7 +1062,7 @@ window.TheraView = (function () {
       container.innerHTML = list.map((item, idx) => `
         <div class="p-3 rounded-2xl bg-slate-800/90 border border-slate-700 flex items-center justify-between gap-2">
           <div>
-            <div class="font-bold text-white">${item.patient} <span class="text-slate-400 font-normal">• ${item.date}</span></div>
+            <div class="font-bold text-white">${escapeHtml(item.patient)} <span class="text-slate-400 font-normal">• ${escapeHtml(item.date)}</span></div>
             <div class="text-emerald-400 mt-0.5">Acertos: ${item.score} • Reação: ${item.avgMs || '--'}ms • Simetria: ${item.symmetry}%</div>
           </div>
           <button type="button" data-idx="${idx}" class="copy-hist-btn px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-bold shrink-0 cursor-pointer">Copiar</button>
