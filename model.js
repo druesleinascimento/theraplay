@@ -1,4 +1,13 @@
 window.TheraModel = (function () {
+  // =====================================================================
+  // RELATÓRIOS NA VERSÃO ALPHA: DESLIGADOS (decisão do Ueslei, 2026-12-08)
+  // O relatório completo da sessão e o histórico só voltam numa versão
+  // futura, quando forem calibrados com o critério clínico dele.
+  // Para religar, basta trocar o valor abaixo para true: toda a lógica
+  // original de relatório/histórico está intacta atrás deste interruptor.
+  // =====================================================================
+  const REPORTS_ENABLED = false;
+
   const SESSION_CONFIGS = {
     upper_body: {
       badge: 'Cintura pra Cima (Membros Superiores)',
@@ -1527,6 +1536,9 @@ window.TheraModel = (function () {
   }
 
   function saveHistoryEntry(entry, reportText, dateStr) {
+    // Alpha: com os relatórios desligados (REPORTS_ENABLED), nada é
+    // gravado no histórico — nem por este caminho nem por outro chamador.
+    if (!REPORTS_ENABLED) return;
     try {
       const list = pruneHistoryList(JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'));
       list.unshift({
@@ -1555,6 +1567,49 @@ window.TheraModel = (function () {
 
     const displayPatient = (state.patientName && state.patientName.trim()) ? state.patientName.trim() : 'Não identificado';
     const dateStr = new Date().toLocaleString('pt-BR');
+
+    // Alpha (REPORTS_ENABLED = false): NÃO monta o texto do relatório e
+    // NÃO salva nada no histórico. Devolve só o resumo simples da partida
+    // (acertos, reação média, simetria) para os cartões da tela de
+    // encerramento — o caminho completo abaixo fica intacto para quando
+    // o interruptor for religado.
+    if (!REPORTS_ENABLED) {
+      const isFullBodyOff = state.segmentMode === 'full_body';
+      let extraLabelOff;
+      let extraValueOff;
+      if (isFullBodyOff) {
+        extraLabelOff = 'Ritmo / Min';
+        extraValueOff = (state.score / (elapsedSec / 60)).toFixed(1);
+      } else if (state.focusMode === 'midline') {
+        extraLabelOff = 'Linha Média';
+        extraValueOff = String(state.metrics.midlineCrossings);
+      } else {
+        const pmOff = state.metrics.posture;
+        extraLabelOff = 'Compensações';
+        extraValueOff = String(
+          pmOff.headTiltEpisodes +
+          pmOff.trunkLateralEpisodes +
+          pmOff.trunkAnteriorEpisodes +
+          pmOff.shoulderElevRightEpisodes +
+          pmOff.shoulderElevLeftEpisodes +
+          pmOff.wristDevRightEpisodes +
+          pmOff.wristDevLeftEpisodes
+        );
+      }
+      return {
+        score: state.score,
+        avgAll,
+        symmetryPct,
+        totalSideHits,
+        hitsRight: state.metrics.hitsRight,
+        hitsLeft: state.metrics.hitsLeft,
+        sideLabelLeft: isFullBodyOff ? 'Lado Esquerdo' : 'Mão Esquerda',
+        sideLabelRight: isFullBodyOff ? 'Lado Direito' : 'Mão Direita',
+        extraLabel: extraLabelOff,
+        extraValue: extraValueOff,
+        reportText: ''
+      };
+    }
 
     if (state.segmentMode === 'full_body') {
       const reportText = `RELATÓRIO DE INTERVENÇÃO FISIOTERAPÊUTICA INTERATIVA (THERAPLAY)
@@ -1676,6 +1731,7 @@ ${posturalBlock}`;
   }
 
   return {
+    REPORTS_ENABLED,
     SESSION_CONFIGS,
     CALIB_STEPS,
     CALIB_STEPS_FULL,

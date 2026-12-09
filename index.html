@@ -62,7 +62,8 @@
           <span>⚙</span>
           <span>Ajustes</span>
         </button>
-        <button id="btnHomeHistory" type="button" class="px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5 cursor-pointer">
+        <!-- Alpha: histórico desligado (interruptor REPORTS_ENABLED em model.js); o controller sincroniza a visibilidade na abertura. -->
+        <button id="btnHomeHistory" type="button" class="hidden px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5 cursor-pointer">
           <span>Histórico</span>
         </button>
       </div>
@@ -329,7 +330,7 @@
     <div class="flex items-center justify-between gap-2">
       <div>
         <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">Sessão Concluída</span>
-        <h2 class="text-lg sm:text-2xl font-black text-white">Indicadores Biomecânicos e Visomotores</h2>
+        <h2 id="reportScreenTitle" class="text-lg sm:text-2xl font-black text-white">Indicadores Biomecânicos e Visomotores</h2>
       </div>
       <div class="flex items-center gap-2">
         <button id="btnOpenPerfReport" type="button" title="Registro Técnico de FPS e Câmera"
@@ -337,7 +338,8 @@
           <span>📊</span>
           <span>Desempenho</span>
         </button>
-        <button id="btnReportHistory" type="button" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer">
+        <!-- Alpha: histórico desligado (interruptor REPORTS_ENABLED em model.js). -->
+        <button id="btnReportHistory" type="button" class="hidden px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer">
           Histórico
         </button>
         <button id="btnReportHome" type="button" class="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer">
@@ -347,6 +349,18 @@
     </div>
 
     <div class="my-auto max-w-4xl w-full mx-auto space-y-3.5 py-2">
+      <!-- ALPHA: PONTUAÇÃO DO PACIENTE EM PRIMEIRO PLANO (é jogo, não é técnica).
+           Número bem grande e comemoração para mostrar para a criança:
+           cada alvo acertado vale 1 ponto (acertos validados da sessão).
+           Some quando REPORTS_ENABLED volta a true (applyReportsSwitchUi). -->
+      <div id="scoreHeroCard" class="p-5 sm:p-7 rounded-3xl bg-gradient-to-b from-emerald-500/25 to-slate-900/95 border border-emerald-400/50 shadow-lg text-center">
+        <div class="text-4xl">🎉</div>
+        <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 mt-2">Pontuação da Sessão</div>
+        <div id="scoreHeroValue" class="text-6xl sm:text-7xl font-black text-white leading-none mt-2">0</div>
+        <div id="scoreHeroMessage" class="text-base sm:text-xl font-black text-emerald-300 mt-2">Você fez 0 pontos!</div>
+        <p class="text-xs text-slate-300 mt-1.5">Cada alvo acertado vale 1 ponto. Parabéns! ⭐</p>
+      </div>
+
       <!-- CARTÃO DE DOWNLOAD E REVISÃO DO VÍDEO GRAVADO -->
       <div id="videoExportCard" class="hidden p-3.5 rounded-2xl bg-gradient-to-r from-sky-950/90 to-slate-900/95 border border-sky-500/50 shadow-lg">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -380,7 +394,8 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      <!-- Cartões técnicos da sessão: escondidos na alpha (tela do paciente é só a pontuação). -->
+      <div id="sessionStatsGrid" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
           <div class="text-[10px] font-extrabold uppercase text-slate-400">Alcances / Acertos</div>
           <div id="statHits" class="text-2xl font-black text-emerald-400 mt-1">0</div>
@@ -399,7 +414,7 @@
         </div>
       </div>
 
-      <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
+      <div id="symmetryCard" class="hidden p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
         <div class="flex justify-between text-xs font-bold mb-1.5">
           <span id="symmetryLabelLeft" class="text-emerald-300">Lado Esquerdo: 0 (50%)</span>
           <span id="symmetryLabelRight" class="text-amber-300">Lado Direito: 0 (50%)</span>
@@ -410,7 +425,8 @@
         </div>
       </div>
 
-      <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
+      <!-- Alpha: cartão do relatório completo desligado (interruptor REPORTS_ENABLED em model.js). -->
+      <div id="reportCard" class="hidden p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
         <div class="flex items-center justify-between mb-2">
           <span class="text-xs font-extrabold text-slate-300">Resumo Clínico para Evolução / Prontuário</span>
           <button id="btnCopyReport" type="button" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-extrabold text-white cursor-pointer">
@@ -419,6 +435,18 @@
         </div>
         <textarea id="reportTextArea" rows="6" readonly
           class="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 font-mono leading-relaxed focus:outline-none"></textarea>
+      </div>
+
+      <!-- ALPHA: botão MENOR e discreto do relatório técnico, na área do
+           terapeuta (não compete com a pontuação do paciente).
+           FASE FUTURA: quando REPORTS_ENABLED voltar a true, é ESTE botão
+           que passará a abrir o relatório completo do terapeuta — por
+           enquanto ele só mostra o avisinho de "em breve" ao tocar. -->
+      <div id="reportComingSoonArea" class="text-center pt-1">
+        <button id="btnReportComingSoon" type="button" class="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-slate-400 hover:text-slate-200 cursor-pointer">
+          📋 Relatório (em breve)
+        </button>
+        <p id="reportComingSoonHint" class="hidden text-[11px] text-slate-400 mt-2">O relatório completo da sessão chega numa próxima versão do TheraPlay.</p>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-6">

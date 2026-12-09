@@ -652,6 +652,9 @@
   });
 
   function openHistory() {
+    // Alpha: com os relatórios desligados, o histórico fica inacessível
+    // (os dados salvos no aparelho são preservados, só não abrem).
+    if (!Model.REPORTS_ENABLED) return;
     View.renderHistoryModal(Model.getHistory(), (item) => {
       copyTextSafe(item.report);
     });
@@ -665,6 +668,54 @@
   document.getElementById('btnClearHistory').addEventListener('click', () => {
     Model.clearHistory();
     openHistory();
+  });
+
+  // =========================================================================
+  // RELATÓRIOS NA ALPHA (interruptor único: Model.REPORTS_ENABLED)
+  // Desligado: a tela de encerramento vira a tela do PACIENTE — pontuação
+  // grande em primeiro plano (scoreHeroCard), sem nenhum número técnico —
+  // e somem os pontos de entrada de relatório/histórico. No lugar do
+  // relatório fica só o botão discreto "📋 Relatório (em breve)".
+  // Religado (true): esta função devolve a tela técnica original na
+  // abertura e os caminhos de relatório/histórico voltam a funcionar
+  // sem nenhuma outra mudança.
+  // =========================================================================
+  function applyReportsSwitchUi() {
+    const enabled = !!Model.REPORTS_ENABLED;
+    const toggle = (id, show) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('hidden', !show);
+    };
+    // Pontos de entrada do relatório/histórico (só com relatórios ligados)
+    toggle('btnHomeHistory', enabled);
+    toggle('btnReportHistory', enabled);
+    toggle('reportCard', enabled);
+    toggle('sessionStatsGrid', enabled);
+    toggle('symmetryCard', enabled);
+    // Tela do paciente + botão "em breve" (só com relatórios desligados)
+    toggle('scoreHeroCard', !enabled);
+    toggle('reportComingSoonArea', !enabled);
+    // Título da tela de encerramento acompanha o público da tela
+    const titleEl = document.getElementById('reportScreenTitle');
+    if (titleEl) {
+      titleEl.textContent = enabled
+        ? 'Indicadores Biomecânicos e Visomotores'
+        : 'Resultado da Sessão';
+    }
+    if (!enabled) {
+      const modal = document.getElementById('historyModal');
+      if (modal) modal.classList.add('hidden');
+    }
+  }
+  applyReportsSwitchUi();
+
+  // Botão discreto "📋 Relatório (em breve)": por enquanto só mostra o
+  // avisinho. FASE FUTURA (REPORTS_ENABLED = true): este é o botão que
+  // passará a abrir o relatório completo do terapeuta — trocar o
+  // comportamento deste listener pelo de abertura do relatório.
+  document.getElementById('btnReportComingSoon').addEventListener('click', () => {
+    const hint = document.getElementById('reportComingSoonHint');
+    if (hint) hint.classList.toggle('hidden');
   });
 
   // =========================================================================
