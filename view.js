@@ -1003,6 +1003,19 @@ window.TheraView = (function () {
   }
 
   function renderReportScreen(reportData, recordedVideo) {
+    // Tela do paciente (alpha): pontuação grande da partida — a contagem
+    // é a de acertos validados da sessão (state.score via reportData),
+    // 1 alvo acertado = 1 ponto. Preenchido sempre; quem decide se o
+    // cartão aparece é o interruptor (applyReportsSwitchUi).
+    const heroValue = document.getElementById('scoreHeroValue');
+    if (heroValue) heroValue.textContent = reportData.score;
+    const heroMessage = document.getElementById('scoreHeroMessage');
+    if (heroMessage) {
+      heroMessage.textContent = reportData.score === 1
+        ? 'Você fez 1 ponto!'
+        : `Você fez ${reportData.score} pontos!`;
+    }
+
     document.getElementById('statHits').textContent = reportData.score;
     document.getElementById('statAvgReaction').textContent = reportData.avgAll ? `${reportData.avgAll} ms` : '--';
     document.getElementById('statSymmetry').textContent = reportData.totalSideHits ? `${reportData.symmetryPct}%` : '--';
