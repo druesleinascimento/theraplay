@@ -112,7 +112,7 @@
     <div class="my-auto max-w-4xl w-full mx-auto min-h-0 overflow-y-auto">
       <div class="text-center mb-4">
         <h2 class="text-xl sm:text-2xl font-black text-white">Selecione o Plano Corporal</h2>
-        <p class="text-xs sm:text-sm text-slate-300 mt-1">Escolha entre Membros Superiores (precisão axial) ou Corpo Inteiro (deslocamento lateral).</p>
+        <p class="text-xs sm:text-sm text-slate-300 mt-1">Foco atual: Membros Superiores — Onda 1 com 9 jogos. Corpo Inteiro/deslocamento lateral está em standby para otimização.</p>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
@@ -144,16 +144,16 @@
               <span class="inline-block px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-sky-500/20 text-sky-300 border border-sky-500/40">
                 GLOBAL / ORTOSTATISMO
               </span>
-              <span class="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-sky-400 text-slate-950">
-                Disponível
+              <span class="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-amber-400 text-slate-950">
+                Standby
               </span>
             </div>
             <h3 class="text-lg font-black text-white mt-3">Corpo Inteiro</h3>
             <p class="text-xs text-slate-300 mt-1.5 leading-relaxed">
-              Rastreio básico de cabeça, tronco e membros. Jogo de desvio lateral (lado direito e esquerdo) fugindo da zona vermelha.
+              Deslocamento lateral em standby/otimização após teste clínico com lag. A opção foi preservada, mas o foco atual é MMSS.
             </p>
           </div>
-          <div class="mt-4 text-xs font-extrabold text-sky-400">Avançar para Objetivo →</div>
+          <div class="mt-4 text-xs font-extrabold text-sky-400">Abrir mesmo assim →</div>
         </button>
 
         <!-- BLOQUEADO: MEMBROS INFERIORES -->
@@ -211,7 +211,7 @@
       </div>
 
       <!-- COLUNA DIREITA: TEMPO, TAMANHO E INÍCIO -->
-      <div class="lg:col-span-5 bg-slate-900/85 border border-slate-800 rounded-3xl p-4 flex flex-col justify-between space-y-3">
+      <div class="lg:col-span-5 bg-slate-900/85 border border-slate-800 rounded-3xl p-4 flex flex-col justify-between space-y-3 min-h-0 overflow-y-auto pr-1">
         <div class="space-y-3.5">
           <div>
             <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-1.5">Duração da Sessão</label>
@@ -230,6 +230,79 @@
               <button type="button" data-scale="0.078" class="size-btn">Pequeno</button>
               <button type="button" data-scale="0.098" class="size-btn">Médio</button>
               <button type="button" data-scale="0.122" class="size-btn">Grande</button>
+            </div>
+          </div>
+
+
+          <!-- PAINEL DO TERAPEUTA — ONDA 1 MMSS -->
+          <div id="therapistPanel" class="p-3 rounded-2xl bg-slate-950/90 border border-emerald-500/30 space-y-2.5 max-h-[34dvh] overflow-y-auto">
+            <div class="flex items-center justify-between gap-2">
+              <strong class="text-[11px] font-black uppercase tracking-wider text-emerald-300">Painel do terapeuta</strong>
+              <span id="therapistPanelHint" class="text-[10px] text-slate-400">Onda 1 MMSS</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <label class="text-[10px] font-bold text-slate-400">Apresentação
+                <select id="cfgPresentation" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white">
+                  <option value="kids">Kids</option>
+                  <option value="arcade">Arcade / adolescente-adulto</option>
+                </select>
+              </label>
+              <label class="text-[10px] font-bold text-slate-400">Posição
+                <select id="cfgPosition" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white">
+                  <option value="seated">Sentado</option>
+                  <option value="standing">Em pé</option>
+                </select>
+              </label>
+              <label class="text-[10px] font-bold text-slate-400">Lado
+                <select id="cfgSide" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white">
+                  <option value="alternating">Alternado</option>
+                  <option value="right">Direito</option>
+                  <option value="left">Esquerdo</option>
+                  <option value="bilateral">Bilateral</option>
+                </select>
+              </label>
+              <label class="text-[10px] font-bold text-slate-400">Dificuldade / ritmo
+                <select id="cfgDifficulty" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white">
+                  <option value="easy">Fácil</option>
+                  <option value="normal">Normal</option>
+                  <option value="hard">Difícil</option>
+                </select>
+              </label>
+            </div>
+            <div id="loadConfigFields" class="hidden space-y-2 border-t border-slate-800 pt-2">
+              <p class="text-[10px] leading-snug text-amber-200">A câmera não mede força: a carga é sua prescrição e o jogo organiza repetições e tempos.</p>
+              <div class="grid grid-cols-2 gap-2">
+                <label class="text-[10px] font-bold text-slate-400">Tipo de carga
+                  <select id="cfgLoadType" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white">
+                    <option value="sem carga">Sem carga</option>
+                    <option value="halter">Halter</option>
+                    <option value="peso de punho">Peso de punho</option>
+                    <option value="elástico">Elástico</option>
+                    <option value="outro">Outro</option>
+                  </select>
+                </label>
+                <label class="text-[10px] font-bold text-slate-400">Valor / cor
+                  <input id="cfgLoadValue" type="text" maxlength="24" placeholder="Ex.: 1 kg / verde" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white" />
+                </label>
+                <label class="text-[10px] font-bold text-slate-400">Séries
+                  <input id="cfgSets" type="number" min="1" max="10" step="1" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white" />
+                </label>
+                <label class="text-[10px] font-bold text-slate-400">Repetições
+                  <input id="cfgReps" type="number" min="1" max="30" step="1" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white" />
+                </label>
+                <label class="text-[10px] font-bold text-slate-400">Subida (s)
+                  <input id="cfgUpSec" type="number" min="0.5" max="10" step="0.5" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white" />
+                </label>
+                <label class="text-[10px] font-bold text-slate-400">Pausa / segura (s)
+                  <input id="cfgHoldSec" type="number" min="0.5" max="15" step="0.5" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white" />
+                </label>
+                <label class="text-[10px] font-bold text-slate-400">Descida (s)
+                  <input id="cfgDownSec" type="number" min="0.5" max="10" step="0.5" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white" />
+                </label>
+                <label class="text-[10px] font-bold text-slate-400">Descanso (s)
+                  <input id="cfgRestSec" type="number" min="0" max="180" step="5" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white" />
+                </label>
+              </div>
             </div>
           </div>
 
@@ -314,11 +387,18 @@
         <span id="hudLimbBadge" class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-500/25 border border-emerald-400 text-emerald-200">
           LIVRE
         </span>
-        <span id="hudPrompt" class="text-xs font-extrabold text-white">Toque no alvo com a MÃO</span>
+        <span id="hudPrompt" class="text-[11px] sm:text-xs font-extrabold text-white leading-tight">Toque no alvo com a MÃO</span>
       </div>
 
       <button id="btnStopSession" type="button" class="px-3.5 py-2.5 rounded-2xl bg-rose-600/90 hover:bg-rose-500 border border-rose-400/50 text-xs font-black text-white shadow-lg pointer-events-auto cursor-pointer">
         Encerrar
+      </button>
+    </div>
+
+    <!-- B4: confirmação do terapeuta (a câmera não lê a rotação do antebraço) -->
+    <div id="therapistConfirmArea" class="hidden absolute inset-x-0 bottom-5 z-20 flex justify-center px-4 pointer-events-none">
+      <button id="btnConfirmTherapist" type="button" class="pointer-events-auto px-5 py-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 border-2 border-amber-100 text-slate-950 text-sm sm:text-base font-black shadow-2xl cursor-pointer">
+        ✓ Terapeuta: confirmar repetição
       </button>
     </div>
   </section>

@@ -36,6 +36,8 @@
 
   let renderFrameCount = 0;
   let lastPerfUpdate = performance.now();
+  let lastWaveHudUpdate = 0;
+  let waveCompleteFinishTimer = null;
 
   // =========================================================================
   // GRAVAÇÃO LOCAL DO CANVAS DA TERAPIA (MediaRecorder)
@@ -480,6 +482,75 @@
       });
     });
   }
+
+  function readTherapistConfigFromPanel() {
+    const cfg = Model.state.therapistConfig;
+    const val = id => {
+      const el = document.getElementById(id);
+      return el ? el.value : '';
+    };
+    const num = (id, fallback, min, max) => {
+      const n = parseFloat(val(id));
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    };
+    cfg.presentation = val('cfgPresentation') === 'arcade' ? 'arcade' : 'kids';
+    cfg.position = val('cfgPosition') === 'standing' ? 'standing' : 'seated';
+    cfg.side = ['right', 'left', 'bilateral', 'alternating'].includes(val('cfgSide')) ? val('cfgSide') : 'alternating';
+    cfg.difficulty = ['easy', 'normal', 'hard'].includes(val('cfgDifficulty')) ? val('cfgDifficulty') : 'normal';
+    cfg.loadType = val('cfgLoadType') || 'sem carga';
+    cfg.loadValue = String(val('cfgLoadValue') || '').replace(/[<>]/g, '').trim().slice(0, 24);
+    cfg.sets = Math.round(num('cfgSets', 2, 1, 10));
+    cfg.reps = Math.round(num('cfgReps', 8, 1, 30));
+    cfg.upSec = num('cfgUpSec', 2, 0.5, 10);
+    cfg.holdSec = num('cfgHoldSec', 3, 0.5, 15);
+    cfg.downSec = num('cfgDownSec', 3, 0.5, 10);
+    cfg.restSec = num('cfgRestSec', 30, 0, 180);
+    return cfg;
+  }
+
+  [
+    'cfgPresentation', 'cfgPosition', 'cfgSide', 'cfgDifficulty',
+    'cfgLoadType', 'cfgLoadValue', 'cfgSets', 'cfgReps',
+    'cfgUpSec', 'cfgHoldSec', 'cfgDownSec', 'cfgRestSec'
+  ].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('change', readTherapistConfigFromPanel);
+    el.addEventListener('input', readTherapistConfigFromPanel);
+  });
+
+
+  function scheduleFinishAfterWaveComplete() {
+    if (waveCompleteFinishTimer) return;
+    waveCompleteFinishTimer = setTimeout(() => {
+      waveCompleteFinishTimer = null;
+      if (Model.state.phase === 'playing' && Model.state.wave1 &&
+          Model.state.wave1.phase === 'complete') {
+        finishSession(false);
+      }
+    }, 1800);
+  }
+
+  function syncTherapistConfirmButton() {
+    const area = document.getElementById('therapistConfirmArea');
+    if (!area) return;
+    const show = Model.state.focusMode === 'forearm_rotation' &&
+      Model.state.phase === 'playing' &&
+      Model.state.wave1 &&
+      Model.state.wave1.phase === 'awaiting_confirmation';
+    area.classList.toggle('hidden', !show);
+  }
+
+  document.getElementById('btnConfirmTherapist').addEventListener('click', () => {
+    const dim = View.getCanvasDimensions();
+    const events = Model.confirmWave1Therapist(dim.w, dim.h, performance.now());
+    if (events.length) {
+      View.playTone(Model.state.audioEnabled, [620, 880], 'sine', 0.05, 0.12);
+      View.updateSessionHud(Model.state);
+      if (events.some(ev => ev.type === 'complete')) scheduleFinishAfterWaveComplete();
+    }
+    syncTherapistConfirmButton();
+  });
 
   document.querySelectorAll('.dur-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1062,6 +1133,7 @@
     const st = Model.state;
     View.playTone(st.audioEnabled, [440, 659.25], 'sine', 0.09, 0.18);
 
+    readTherapistConfigFromPanel();
     Model.resetSessionState();
     st.phase = 'playing';
     updateFullscreenDockUi();
@@ -1090,6 +1162,8 @@
 
   async function finishSession(stoppedEarly) {
     if (isFinishing) return;
+    const confirmArea = document.getElementById('therapistConfirmArea');
+    if (confirmArea) confirmArea.classList.add('hidden');
     isFinishing = true;
 
     try {
@@ -1282,10 +1356,33 @@
       Model.evaluateLivePosturalCompensations(landmarks);
     }
 
+    const isWaveGame = typeof Model.isWave1Mode === 'function' &&
+      Model.isWave1Mode() && st.focusMode !== 'treasure_midline';
+    if (isWaveGame) {
+      const events = Model.updateWave1Game(personDetected ? landmarks : null, dim.w, dim.h, now);
+      events.forEach(ev => {
+        if (ev.type === 'score' || ev.type === 'complete') {
+          View.playTone(st.audioEnabled, [620, 880], 'sine', 0.05, 0.12);
+          if (ev.type === 'complete') scheduleFinishAfterWaveComplete();
+        } else if (ev.type === 'gentle') {
+          View.playTone(st.audioEnabled, [300, 260], 'sine', 0.07, 0.10);
+        } else if (ev.type === 'phase' && st.focusMode === 'statue') {
+          View.playTone(st.audioEnabled, ev.phase === 'freeze' ? [392, 330] : [523, 659], 'triangle', 0.08, 0.16);
+        } else if (ev.type === 'confirm-ready') {
+          View.playTone(st.audioEnabled, [880], 'sine', 0.08, 0.14);
+        }
+      });
+      if (events.length || now - lastWaveHudUpdate > 180) {
+        lastWaveHudUpdate = now;
+        View.updateSessionHud(st);
+        syncTherapistConfirmButton();
+      }
+    }
+
     let actionHandledThisFrame = false;
 
     View.renderArenaFrame(Model, videoEl, personDetected, (eff, axisX, hitPad) => {
-      if (actionHandledThisFrame || !st.target) return;
+      if (isWaveGame || actionHandledThisFrame || !st.target) return;
 
       const res = Model.evaluateEffectorContact(eff, axisX, hitPad, dim.w, dim.h);
       if (!res) return;
