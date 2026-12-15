@@ -12,9 +12,18 @@ window.TheraModel = (function () {
     upper_body: {
       badge: 'Cintura pra Cima (Membros Superiores)',
       calibTitle: 'Bloqueio Sequencial em 5 Etapas (Axial + MMSS)',
-      focusHint: 'Trava Axial + Extremidade',
+      focusHint: 'Onda 1 MMSS + modos clássicos',
       showTargetSize: true,
       focusOptions: [
+        { value: 'go_no_go', title: 'A1 • Vai ou não vai', desc: 'Controle inibitório: tocar no alvo permitido e segurar a mão diante do proibido.', strictLock: true, lockLabel: 'INIBIÇÃO', wave1: true },
+        { value: 'statue', title: 'A2 • Estátua', desc: 'Mover os braços no sinal verde e congelar quando a estátua aparecer.', strictLock: false, lockLabel: 'PARAR', wave1: true },
+        { value: 'shoulder_strength', title: 'B1 • Eleva e segura (ombro)', desc: 'Força de ombro com carga prescrita: elevar, sustentar e descer devagar.', strictLock: true, lockLabel: 'CARGA', wave1: true, strength: true },
+        { value: 'biceps_strength', title: 'B2 • Sobe e desce devagar (bíceps)', desc: 'Flexão de cotovelo com carga, pausa e retorno controlado.', strictLock: true, lockLabel: 'CARGA', wave1: true, strength: true },
+        { value: 'triceps_strength', title: 'B3 • Estica lá em cima (tríceps)', desc: 'Extensão de cotovelo acima da cabeça, pausa e retorno controlado.', strictLock: true, lockLabel: 'CARGA', wave1: true, strength: true },
+        { value: 'forearm_rotation', title: 'B4 • Gira e segura (pronação/supinação)', desc: 'Palma para cima e para baixo com carga leve; terapeuta confirma cada repetição.', strictLock: true, lockLabel: 'ASSISTIDO', wave1: true, strength: true },
+        { value: 'treasure_midline', title: 'C1 • Tesouro do outro lado', desc: 'Cruzar a linha média para pegar o tesouro com a mão oposta.', strictLock: true, lockLabel: 'CRUZAR', wave1: true },
+        { value: 'crossed_arc', title: 'C2 • Arco cruzado', desc: 'Seguir a trilha em arco atravessando o corpo até completar o percurso.', strictLock: true, lockLabel: 'TRILHA', wave1: true },
+        { value: 'hold_reach', title: 'D1 • Uma segura, a outra alcança', desc: 'Uma mão sustenta a zona enquanto a outra busca os alvos; depois troca.', strictLock: true, lockLabel: 'BILATERAL', wave1: true },
         {
           value: 'midline',
           title: 'Cruzamento de Linha Média (Trava Contralateral)',
@@ -130,7 +139,7 @@ window.TheraModel = (function () {
   const state = {
     durationSec: 60,
     segmentMode: 'upper_body',
-    focusMode: 'midline',
+    focusMode: 'go_no_go',
     qualityMode: 'hd',
     cameraFacing: 'user',
     targetScale: 0.098,
@@ -200,6 +209,22 @@ window.TheraModel = (function () {
       lWristY: 0,
       geomNorm: null
     },
+
+    therapistConfig: {
+      presentation: 'kids',
+      side: 'alternating',
+      position: 'seated',
+      difficulty: 'normal',
+      loadType: 'halter',
+      loadValue: '',
+      sets: 2,
+      reps: 8,
+      upSec: 2,
+      holdSec: 3,
+      downSec: 3,
+      restSec: 30
+    },
+    wave1: null,
 
     score: 0,
     target: null,
@@ -1026,6 +1051,7 @@ window.TheraModel = (function () {
     state.score = 0;
     state.targetCount = 0;
     state.target = null;
+    state.wave1 = null;
     state.zoneChallenge = null;
     state.particles = [];
     state.shockwaves = [];
@@ -1034,7 +1060,7 @@ window.TheraModel = (function () {
     state.lowFpsStreak = 0;
     state.calibHoldStart = 0;
     state.calibAnchor = null;
-    state.lastWrongWarnTime = 0;
+    state.lastWrongWarnTime = -10000;
     state.wrongLimbBanner = null;
     state.livePostureWarning = '';
     state.postureAlertCooldowns = {
@@ -1287,9 +1313,649 @@ window.TheraModel = (function () {
     return { status: 'holding_safe', progress: zc.holdProgress, centerX: fb.centerX, centerY: fb.centerY };
   }
 
+  // =====================================================================
+  // ONDA 1 MMSS (aprovada por Ueslei em 2026-12-15)
+  // Regras dos 9 jogos reaproveitando landmarks, calibração, pontuação e
+  // gravação existentes. A câmera não mede força nem rotação do antebraço:
+  // carga é prescrição do terapeuta e B4 é confirmado por ele.
+  // =====================================================================
+  const WAVE1_MODES = new Set([
+    'go_no_go', 'statue', 'shoulder_strength', 'biceps_strength',
+    'triceps_strength', 'forearm_rotation', 'treasure_midline',
+    'crossed_arc', 'hold_reach'
+  ]);
+  const STRENGTH_MODES = new Set([
+    'shoulder_strength', 'biceps_strength', 'triceps_strength', 'forearm_rotation'
+  ]);
+
+  function isWave1Mode(mode) { return WAVE1_MODES.has(mode || state.focusMode); }
+  function isStrengthMode(mode) { return STRENGTH_MODES.has(mode || state.focusMode); }
+  function waveCfg() { return state.therapistConfig || {}; }
+  function clampWaveNum(value, min, max, fallback) {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  }
+  function otherSide(side) { return side === 'right' ? 'left' : 'right'; }
+  function sideName(side) { return side === 'right' ? 'mão direita' : 'mão esquerda'; }
+  function sideShort(side) { return side === 'right' ? 'MÃO DIR.' : 'MÃO ESQ.'; }
+  function chooseWaveSide(index) {
+    const side = waveCfg().side;
+    if (side === 'right' || side === 'left') return side;
+    if (side === 'bilateral') return 'bilateral';
+    return index % 2 === 0 ? 'right' : 'left';
+  }
+  function waveText(kids, arcade) {
+    return waveCfg().presentation === 'arcade' ? arcade : kids;
+  }
+  function setWavePrompt(prompt, label, progress) {
+    if (!state.wave1) return;
+    state.wave1.prompt = prompt;
+    if (label) state.wave1.label = label;
+    if (typeof progress === 'number') state.wave1.progress = Math.max(0, Math.min(1, progress));
+  }
+  function awardWavePoint(x, y, text, side, events) {
+    state.score += 1;
+    state.metrics.hitsUpper += 1;
+    if (side === 'right') state.metrics.hitsRight += 1;
+    if (side === 'left') state.metrics.hitsLeft += 1;
+    const color = waveCfg().presentation === 'arcade' ? '#a3e635' : '#4ade80';
+    state.shockwaves.push({ x, y, r: 30, alpha: 0.95, color });
+    if (!state.ecoThrottle) {
+      for (let i = 0; i < 8; i++) {
+        const angle = (Math.PI * 2 * i) / 8;
+        state.particles.push({
+          x, y, vx: Math.cos(angle) * 3.2, vy: Math.sin(angle) * 3.2,
+          alpha: 1, color
+        });
+      }
+    }
+    state.floatingTexts.push({ x, y: y - 18, text: text || '+1', alpha: 1, color });
+    if (events) events.push({ type: 'score', score: state.score });
+  }
+  function gentleWaveFeedback(x, y, text, events) {
+    state.floatingTexts.push({ x, y: y - 18, text, alpha: 1, color: '#fda4af' });
+    state.wrongLimbBanner = { text, until: performance.now() + 1400 };
+    if (events) events.push({ type: 'gentle', text });
+  }
+  function getWaveHands(landmarks) {
+    if (!landmarks || landmarks.length < 21) return { right: null, left: null };
+    const build = (side, shIdx, elIdx, wrIdx, idxIdx) => {
+      if (!isPointVisible(landmarks, shIdx, 0.42) ||
+          !isPointVisible(landmarks, elIdx, 0.42) ||
+          !isPointVisible(landmarks, wrIdx, 0.42)) return null;
+      const wrist = landmarks[wrIdx];
+      const finger = isPointVisible(landmarks, idxIdx, 0.40) ? landmarks[idxIdx] : wrist;
+      return {
+        side,
+        x: (toScreenX(wrist.x) + toScreenX(finger.x)) / 2,
+        y: (toScreenY(wrist.y) + toScreenY(finger.y)) / 2,
+        shoulder: { x: toScreenX(landmarks[shIdx].x), y: toScreenY(landmarks[shIdx].y) },
+        elbow: { x: toScreenX(landmarks[elIdx].x), y: toScreenY(landmarks[elIdx].y) },
+        wrist: { x: toScreenX(wrist.x), y: toScreenY(wrist.y) },
+        angle: computeJointAngleDeg(landmarks[shIdx], landmarks[elIdx], landmarks[wrIdx])
+      };
+    };
+    return {
+      right: build('right', 12, 14, 16, 20),
+      left: build('left', 11, 13, 15, 19)
+    };
+  }
+  function getWaveFrame(canvasW, canvasH) {
+    const b = state.baseline;
+    const centerX = b.calibrated ? b.sternumX : canvasW / 2;
+    const shoulderY = b.calibrated ? b.shoulderCenterY : canvasH * 0.46;
+    const shoulderWidth = b.calibrated && b.shoulderWidthPx > 20
+      ? b.shoulderWidthPx
+      : Math.max(120, canvasW * 0.28);
+    return { centerX, shoulderY, shoulderWidth, canvasW, canvasH };
+  }
+  function anatomicalScreenSign(side) {
+    // Com espelho ligado, a mão direita do paciente aparece à direita.
+    const rightSign = state.mirror ? 1 : -1;
+    return side === 'right' ? rightSign : -rightSign;
+  }
+  function waveTargetRadius(canvasW, canvasH) {
+    return getProportionalTargetRadius(canvasW, canvasH);
+  }
+
+  function spawnGoNoGo(canvasW, canvasH, now) {
+    const g = state.wave1;
+    const difficulty = waveCfg().difficulty;
+    const forbiddenRatio = difficulty === 'easy' ? 0.25 : (difficulty === 'hard' ? 0.50 : 0.35);
+    const windowMs = difficulty === 'easy' ? 2800 : (difficulty === 'hard' ? 1850 : 2300);
+    g.round += 1;
+    g.currentSide = chooseWaveSide(g.round - 1);
+    const allowed = Math.random() >= forbiddenRatio;
+    const r = waveTargetRadius(canvasW, canvasH);
+    const marginX = Math.max(64, r + 24);
+    const marginTop = Math.max(92, r + 34);
+    const maxY = Math.max(marginTop + 30, canvasH * 0.72);
+    state.target = {
+      kind: allowed ? 'go' : 'no_go',
+      allowed,
+      symbol: allowed ? '✓' : '✕',
+      shape: allowed ? 'circle' : 'octagon',
+      requiredSide: g.currentSide === 'bilateral' ? null : g.currentSide,
+      label: allowed ? 'VAI!' : 'NÃO VAI',
+      fullLimbName: g.currentSide === 'bilateral' ? 'Mão' : sideName(g.currentSide),
+      promptText: allowed
+        ? waveText('⭐ Toque no alvo verde!', 'ALVO LIBERADO — TOQUE!')
+        : waveText('✋ Segura a mão... não toca!', 'ALVO BLOQUEADO — SEGURE!'),
+      x: marginX + Math.random() * Math.max(1, canvasW - marginX * 2),
+      y: marginTop + Math.random() * Math.max(1, maxY - marginTop),
+      r,
+      pulse: 0,
+      bornAt: now,
+      expiresAt: now + windowMs
+    };
+    g.phase = 'target';
+    g.phaseStartedAt = now;
+    g.phaseEndsAt = state.target.expiresAt;
+    setWavePrompt(state.target.promptText, allowed ? 'VAI ✓' : 'NÃO VAI ✕', 0);
+    return state.target;
+  }
+
+  function strengthSides() {
+    const side = state.wave1.currentSide;
+    return side === 'bilateral' ? ['right', 'left'] : [side];
+  }
+  function updateStrengthTargets(canvasW, canvasH) {
+    const g = state.wave1;
+    const frame = getWaveFrame(canvasW, canvasH);
+    const r = waveTargetRadius(canvasW, canvasH);
+    g.targets = strengthSides().map(side => {
+      const sign = anatomicalScreenSign(side);
+      let x = frame.centerX + sign * frame.shoulderWidth * 0.72;
+      let y = frame.shoulderY - frame.shoulderWidth * 0.78;
+      let label = 'SEGURA';
+      if (state.focusMode === 'biceps_strength') {
+        x = frame.centerX + sign * frame.shoulderWidth * 0.48;
+        y = frame.shoulderY + frame.shoulderWidth * 0.10;
+        label = 'SOBE';
+      } else if (state.focusMode === 'triceps_strength') {
+        x = frame.centerX + sign * frame.shoulderWidth * 0.38;
+        y = frame.shoulderY - frame.shoulderWidth * 1.02;
+        label = 'ESTICA';
+      }
+      return {
+        kind: 'strength_zone', side, requiredSide: side, label,
+        fullLimbName: sideName(side),
+        x: Math.max(r + 12, Math.min(canvasW - r - 12, x)),
+        y: Math.max(r + 70, Math.min(canvasH - r - 12, y)),
+        r, pulse: 0, symbol: '◎', shape: 'ring'
+      };
+    });
+    state.target = g.targets[0] || null;
+  }
+  function strengthPrompt() {
+    const g = state.wave1;
+    const cfg = waveCfg();
+    const load = [cfg.loadType, cfg.loadValue].filter(Boolean).join(' ');
+    const dose = `Série ${g.set}/${g.totalSets} • Rep. ${g.rep}/${g.totalReps}${load ? ' • ' + load : ''}`;
+    const sideText = g.currentSide === 'bilateral' ? 'as duas mãos' : sideName(g.currentSide);
+    if (g.phase === 'rest') return `Descanso... ${dose}`;
+    if (g.phase === 'complete') return waveText('🎉 Treino completo! Muito bem!', 'MISSÃO DE FORÇA COMPLETA!');
+    if (state.focusMode === 'forearm_rotation') {
+      const command = g.command === 'supination' ? 'PALMA PARA CIMA' : 'PALMA PARA BAIXO';
+      if (g.phase === 'awaiting_confirmation') return `Terapeuta: confirme a repetição • ${dose}`;
+      return `${command} com ${sideText} e segura • ${dose}`;
+    }
+    const action = {
+      ready: state.focusMode === 'triceps_strength' ? 'Prepare: cotovelo dobrado lá em cima' : 'Prepare na posição inicial',
+      moving: state.focusMode === 'biceps_strength' ? 'Sobe devagar' :
+        (state.focusMode === 'triceps_strength' ? 'Estica lá em cima' : 'Eleva devagar'),
+      hold: 'Segura... isso!',
+      lowering: 'Desce devagar'
+    }[g.phase] || 'Vamos lá';
+    return `${action} com ${sideText} • ${dose}`;
+  }
+  function beginStrengthPhase(phase, now) {
+    const g = state.wave1;
+    g.phase = phase;
+    g.phaseStartedAt = now;
+    g.holdStartedAt = 0;
+    setWavePrompt(strengthPrompt(), g.currentSide === 'bilateral' ? 'DUAS MÃOS' : sideShort(g.currentSide), 0);
+  }
+  function completeStrengthRep(now, canvasW, canvasH, events) {
+    const g = state.wave1;
+    const frame = getWaveFrame(canvasW, canvasH);
+    awardWavePoint(frame.centerX, frame.shoulderY - frame.shoulderWidth * 0.55,
+      waveText('+1 Muito bem!', '+1 REPETIÇÃO'), g.currentSide === 'bilateral' ? null : g.currentSide, events);
+    g.rep += 1;
+    if (g.rep > g.totalReps) {
+      if (g.set < g.totalSets) {
+        g.set += 1;
+        g.rep = 1;
+        g.currentSide = chooseWaveSide((g.set - 1) * g.totalReps);
+        beginStrengthPhase('rest', now);
+        g.phaseEndsAt = now + clampWaveNum(waveCfg().restSec, 0, 180, 30) * 1000;
+      } else {
+        beginStrengthPhase('complete', now);
+        state.target = null;
+        g.targets = [];
+        events.push({ type: 'complete' });
+      }
+    } else {
+      g.currentSide = chooseWaveSide((g.set - 1) * g.totalReps + g.rep - 1);
+      if (state.focusMode === 'forearm_rotation') {
+        g.command = g.rep % 2 === 1 ? 'supination' : 'pronation';
+        beginStrengthPhase('command', now);
+        g.phaseEndsAt = now + 1200;
+      } else {
+        beginStrengthPhase('ready', now);
+      }
+    }
+    if (g.phase !== 'complete') updateStrengthTargets(canvasW, canvasH);
+  }
+  function strengthCondition(hands, canvasW, canvasH, stage) {
+    const frame = getWaveFrame(canvasW, canvasH);
+    return strengthSides().every(side => {
+      const hand = hands[side];
+      if (!hand) return false;
+      if (state.focusMode === 'shoulder_strength') {
+        if (stage === 'ready' || stage === 'lowering') return hand.y > frame.shoulderY + frame.shoulderWidth * 0.10;
+        if (stage === 'moving') return hand.y < frame.shoulderY - frame.shoulderWidth * 0.42;
+        if (stage === 'hold') return hand.y < frame.shoulderY - frame.shoulderWidth * 0.28;
+      }
+      if (state.focusMode === 'biceps_strength') {
+        if (stage === 'ready' || stage === 'lowering') return hand.angle > 125;
+        if (stage === 'moving') return hand.angle < 80;
+        if (stage === 'hold') return hand.angle < 95;
+      }
+      if (state.focusMode === 'triceps_strength') {
+        const overhead = hand.y < frame.shoulderY - frame.shoulderWidth * 0.18;
+        if (stage === 'ready' || stage === 'lowering') return overhead && hand.angle < 108;
+        if (stage === 'moving') return overhead && hand.angle > 140;
+        if (stage === 'hold') return overhead && hand.angle > 130;
+      }
+      return false;
+    });
+  }
+
+  function createCrossedArc(canvasW, canvasH) {
+    const g = state.wave1;
+    g.route += 1;
+    g.currentSide = chooseWaveSide(g.route - 1);
+    if (g.currentSide === 'bilateral') g.currentSide = g.route % 2 ? 'right' : 'left';
+    const frame = getWaveFrame(canvasW, canvasH);
+    const sign = anatomicalScreenSign(g.currentSide);
+    const far = frame.shoulderWidth * 0.95;
+    const near = frame.shoulderWidth * 0.42;
+    const top = frame.shoulderY - frame.shoulderWidth * 0.82;
+    const mid = frame.shoulderY - frame.shoulderWidth * 0.28;
+    const low = frame.shoulderY + frame.shoulderWidth * 0.42;
+    const raw = [
+      { x: frame.centerX + sign * far, y: low },
+      { x: frame.centerX + sign * near, y: mid },
+      { x: frame.centerX, y: top },
+      { x: frame.centerX - sign * near, y: mid },
+      { x: frame.centerX - sign * far, y: low }
+    ];
+    const r = waveTargetRadius(canvasW, canvasH);
+    g.path = raw.map(p => ({
+      x: Math.max(r + 12, Math.min(canvasW - r - 12, p.x)),
+      y: Math.max(r + 72, Math.min(canvasH - r - 12, p.y))
+    }));
+    g.pathIndex = 0;
+    updateCrossedArcTarget(canvasW, canvasH);
+    setWavePrompt(
+      waveText(`🌈 Segue o arco com a ${sideName(g.currentSide)}!`, `SIGA A TRILHA — ${sideShort(g.currentSide)}`),
+      sideShort(g.currentSide), 0
+    );
+  }
+  function updateCrossedArcTarget(canvasW, canvasH) {
+    const g = state.wave1;
+    const point = g.path[g.pathIndex];
+    if (!point) { state.target = null; return; }
+    state.target = {
+      kind: 'arc_checkpoint', requiredSide: g.currentSide,
+      label: String(g.pathIndex + 1), symbol: '★', shape: 'circle',
+      fullLimbName: sideName(g.currentSide),
+      promptText: g.prompt, x: point.x, y: point.y,
+      r: Math.max(30, waveTargetRadius(canvasW, canvasH) * 0.82), pulse: 0
+    };
+  }
+
+  function spawnHoldReachTarget(canvasW, canvasH) {
+    const g = state.wave1;
+    const frame = getWaveFrame(canvasW, canvasH);
+    const r = waveTargetRadius(canvasW, canvasH);
+    const holdSign = anatomicalScreenSign(g.holdSide);
+    g.holdZone = {
+      kind: 'hold_zone', side: g.holdSide, requiredSide: g.holdSide,
+      label: 'SEGURA', symbol: '✋', shape: 'ring',
+      x: Math.max(r + 14, Math.min(canvasW - r - 14, frame.centerX + holdSign * frame.shoulderWidth * 0.82)),
+      y: Math.max(r + 78, frame.shoulderY - frame.shoulderWidth * 0.18),
+      r: Math.max(38, r * 1.05), pulse: 0
+    };
+    const reachSign = anatomicalScreenSign(g.reachSide);
+    const minX = reachSign > 0 ? frame.centerX + 24 : Math.max(r + 18, frame.centerX - frame.shoulderWidth * 1.25);
+    const maxX = reachSign > 0 ? Math.min(canvasW - r - 18, frame.centerX + frame.shoulderWidth * 1.25) : frame.centerX - 24;
+    const minY = Math.max(r + 78, frame.shoulderY - frame.shoulderWidth * 0.95);
+    const maxY = Math.min(canvasH - r - 18, frame.shoulderY + frame.shoulderWidth * 0.45);
+    state.target = {
+      kind: 'reach_target', requiredSide: g.reachSide, label: 'PEGA!',
+      symbol: '★', shape: 'circle', fullLimbName: sideName(g.reachSide),
+      promptText: g.prompt,
+      x: minX + Math.random() * Math.max(1, maxX - minX),
+      y: minY + Math.random() * Math.max(1, Math.max(minY + 1, maxY) - minY),
+      r, pulse: 0
+    };
+    g.targets = [g.holdZone, state.target];
+  }
+  function setHoldReachRoles(holdSide, canvasW, canvasH) {
+    const g = state.wave1;
+    g.holdSide = holdSide;
+    g.reachSide = otherSide(holdSide);
+    g.reachesInRole = 0;
+    setWavePrompt(
+      waveText(`✋ ${sideName(g.holdSide)} segura • ${sideName(g.reachSide)} pega!`,
+        `${sideShort(g.holdSide)} SEGURA • ${sideShort(g.reachSide)} ALCANÇA`),
+      'BILATERAL', 0
+    );
+    spawnHoldReachTarget(canvasW, canvasH);
+  }
+
+  function startWave1Game(canvasW, canvasH, now) {
+    now = typeof now === 'number' ? now : performance.now();
+    const cfg = waveCfg();
+    state.wave1 = {
+      mode: state.focusMode,
+      phase: 'ready',
+      phaseStartedAt: now,
+      phaseEndsAt: 0,
+      prompt: '',
+      label: 'ONDA 1',
+      progress: 0,
+      round: 0,
+      route: 0,
+      currentSide: chooseWaveSide(0),
+      targets: [],
+      path: [],
+      pathIndex: 0,
+      holdZone: null,
+      holdSide: null,
+      reachSide: null,
+      reachesInRole: 0,
+      holdInside: false,
+      freezeHands: null,
+      freezeFailed: false,
+      set: 1,
+      rep: 1,
+      totalSets: Math.round(clampWaveNum(cfg.sets, 1, 10, 2)),
+      totalReps: Math.round(clampWaveNum(cfg.reps, 1, 30, 8)),
+      command: 'supination',
+      awaitingConfirmation: false,
+      lastFeedbackAt: 0,
+      lastUpdateAt: now
+    };
+    const g = state.wave1;
+    if (state.focusMode === 'go_no_go') {
+      spawnGoNoGo(canvasW, canvasH, now);
+    } else if (state.focusMode === 'statue') {
+      g.phase = 'move';
+      g.phaseEndsAt = now + (cfg.difficulty === 'hard' ? 3000 : 4200);
+      state.target = null;
+      setWavePrompt(waveText('🎵 Mexe os braços!', 'MOVA OS BRAÇOS'), 'MOVIMENTO', 0);
+    } else if (isStrengthMode()) {
+      if (state.focusMode === 'forearm_rotation') {
+        beginStrengthPhase('command', now);
+        g.phaseEndsAt = now + 1200;
+      } else {
+        beginStrengthPhase('ready', now);
+      }
+      updateStrengthTargets(canvasW, canvasH);
+    } else if (state.focusMode === 'crossed_arc') {
+      createCrossedArc(canvasW, canvasH);
+    } else if (state.focusMode === 'hold_reach') {
+      const firstHold = cfg.side === 'left' ? 'left' : 'right';
+      setHoldReachRoles(firstHold, canvasW, canvasH);
+    }
+    return state.target;
+  }
+
+  function updateGoNoGo(hands, canvasW, canvasH, now, events) {
+    const t = state.target;
+    if (!t) { spawnGoNoGo(canvasW, canvasH, now); return; }
+    if (!hands.right && !hands.left) {
+      // Sem rastreamento não há decisão clínica: pausa a janela em vez de
+      // premiar "segurar" quando a câmera simplesmente perdeu o paciente.
+      const delta = Math.max(0, Math.min(100, now - (state.wave1.lastUpdateAt || now)));
+      t.bornAt += delta;
+      t.expiresAt += delta;
+      setWavePrompt('Volte para a câmera 👀', 'SEM RASTREIO', state.wave1.progress);
+      return;
+    }
+    state.wave1.progress = Math.max(0, Math.min(1, (now - t.bornAt) / Math.max(1, t.expiresAt - t.bornAt)));
+    if (now >= t.expiresAt) {
+      if (!t.allowed) {
+        awardWavePoint(t.x, t.y, waveText('+1 Você segurou!', '+1 CONTROLE'), t.requiredSide, events);
+      } else {
+        gentleWaveFeedback(t.x, t.y, waveText('Quase! O próximo é seu ⭐', 'ALVO PERDIDO — PRÓXIMO!'), events);
+      }
+      spawnGoNoGo(canvasW, canvasH, now);
+      return;
+    }
+    if (now - t.bornAt < 220) return;
+    const candidates = t.requiredSide ? [hands[t.requiredSide]] : [hands.right, hands.left];
+    const touched = candidates.filter(Boolean).some(hand => Math.hypot(hand.x - t.x, hand.y - t.y) <= t.r + 14);
+    if (!touched) return;
+    if (t.allowed) {
+      awardWavePoint(t.x, t.y, waveText('+1 Isso!', '+1 ALVO'), t.requiredSide, events);
+    } else {
+      gentleWaveFeedback(t.x, t.y, waveText('Ops! Esse era de segurar ✋', 'BLOQUEADO — SEGURE A MÃO'), events);
+    }
+    spawnGoNoGo(canvasW, canvasH, now);
+  }
+
+  function updateStatue(hands, canvasW, canvasH, now, events) {
+    const g = state.wave1;
+    const difficulty = waveCfg().difficulty;
+    const total = Math.max(1, g.phaseEndsAt - g.phaseStartedAt);
+    g.progress = Math.max(0, Math.min(1, (now - g.phaseStartedAt) / total));
+    if (g.phase === 'move' && now >= g.phaseEndsAt) {
+      g.phase = 'freeze';
+      g.phaseStartedAt = now;
+      g.phaseEndsAt = now + (difficulty === 'easy' ? 2600 : (difficulty === 'hard' ? 4200 : 3400));
+      g.freezeFailed = false;
+      g.freezeHands = {
+        right: hands.right ? { x: hands.right.x, y: hands.right.y } : null,
+        left: hands.left ? { x: hands.left.x, y: hands.left.y } : null
+      };
+      setWavePrompt(waveText('🧊 ESTÁTUA! Congela!', 'ESTÁTUA — NÃO MOVA'), 'ESTÁTUA', 0);
+      events.push({ type: 'phase', phase: 'freeze' });
+      return;
+    }
+    if (g.phase === 'freeze') {
+      const frame = getWaveFrame(canvasW, canvasH);
+      const tolerance = Math.max(46, frame.shoulderWidth * 0.30);
+      ['right', 'left'].forEach(side => {
+        if (!g.freezeHands[side] && hands[side]) {
+          g.freezeHands[side] = { x: hands[side].x, y: hands[side].y };
+        }
+        if (g.freezeHands[side] && hands[side]) {
+          const moved = Math.hypot(hands[side].x - g.freezeHands[side].x, hands[side].y - g.freezeHands[side].y);
+          if (moved > tolerance && !g.freezeFailed) {
+            g.freezeFailed = true;
+            gentleWaveFeedback(frame.centerX, frame.shoulderY - frame.shoulderWidth * 0.6,
+              waveText('Quase! Congela de novo 🧊', 'MOVIMENTO DETECTADO'), events);
+          }
+        }
+      });
+      if (now >= g.phaseEndsAt) {
+        if (!g.freezeFailed && (hands.right || hands.left)) {
+          awardWavePoint(frame.centerX, frame.shoulderY - frame.shoulderWidth * 0.6,
+            waveText('+1 Estátua perfeita!', '+1 CONGELAMENTO'), null, events);
+        }
+        g.phase = 'move';
+        g.phaseStartedAt = now;
+        g.phaseEndsAt = now + (difficulty === 'hard' ? 2800 + Math.random() * 1600 : 3800 + Math.random() * 1400);
+        setWavePrompt(waveText('🎵 Mexe os braços!', 'MOVA OS BRAÇOS'), 'MOVIMENTO', 0);
+        events.push({ type: 'phase', phase: 'move' });
+      }
+    }
+  }
+
+  function updateStrength(hands, canvasW, canvasH, now, events) {
+    const g = state.wave1;
+    const cfg = waveCfg();
+    updateStrengthTargets(canvasW, canvasH);
+    if (g.phase === 'complete') { setWavePrompt(strengthPrompt(), 'COMPLETO', 1); return; }
+    if (g.phase === 'rest') {
+      const total = Math.max(1, g.phaseEndsAt - g.phaseStartedAt);
+      g.progress = Math.max(0, Math.min(1, (now - g.phaseStartedAt) / total));
+      const left = Math.max(0, Math.ceil((g.phaseEndsAt - now) / 1000));
+      setWavePrompt(`${strengthPrompt()} • ${left}s`, 'DESCANSO', g.progress);
+      if (now >= g.phaseEndsAt) {
+        if (state.focusMode === 'forearm_rotation') {
+          beginStrengthPhase('command', now);
+          g.phaseEndsAt = now + 1200;
+        } else beginStrengthPhase('ready', now);
+        events.push({ type: 'phase', phase: g.phase });
+      }
+      return;
+    }
+    if (state.focusMode === 'forearm_rotation') {
+      if (g.phase === 'command' && now >= g.phaseEndsAt) {
+        beginStrengthPhase('sustain', now);
+        g.phaseEndsAt = now + clampWaveNum(cfg.holdSec, 0.5, 15, 3) * 1000;
+        events.push({ type: 'phase', phase: 'sustain' });
+      } else if (g.phase === 'sustain') {
+        const total = Math.max(1, g.phaseEndsAt - g.phaseStartedAt);
+        g.progress = Math.max(0, Math.min(1, (now - g.phaseStartedAt) / total));
+        if (now >= g.phaseEndsAt) {
+          beginStrengthPhase('awaiting_confirmation', now);
+          g.awaitingConfirmation = true;
+          events.push({ type: 'confirm-ready' });
+        }
+      }
+      setWavePrompt(strengthPrompt(), g.currentSide === 'bilateral' ? 'DUAS MÃOS' : sideShort(g.currentSide), g.progress);
+      return;
+    }
+
+    const elapsed = now - g.phaseStartedAt;
+    if (g.phase === 'ready') {
+      g.progress = 0;
+      if (strengthCondition(hands, canvasW, canvasH, 'ready')) {
+        beginStrengthPhase('moving', now);
+        events.push({ type: 'phase', phase: 'moving' });
+      }
+    } else if (g.phase === 'moving') {
+      const minMs = clampWaveNum(cfg.upSec, 0.5, 10, 2) * 650;
+      g.progress = Math.max(0, Math.min(1, elapsed / Math.max(1, clampWaveNum(cfg.upSec, 0.5, 10, 2) * 1000)));
+      if (strengthCondition(hands, canvasW, canvasH, 'moving') && elapsed >= minMs) {
+        beginStrengthPhase('hold', now);
+        g.phaseEndsAt = now + clampWaveNum(cfg.holdSec, 0.5, 15, 3) * 1000;
+        events.push({ type: 'phase', phase: 'hold' });
+      }
+    } else if (g.phase === 'hold') {
+      const total = Math.max(1, g.phaseEndsAt - g.phaseStartedAt);
+      g.progress = Math.max(0, Math.min(1, elapsed / total));
+      if (!strengthCondition(hands, canvasW, canvasH, 'hold')) {
+        // Pausa a contagem sem punir: volta ao início da sustentação.
+        g.phaseStartedAt = now;
+        g.phaseEndsAt = now + clampWaveNum(cfg.holdSec, 0.5, 15, 3) * 1000;
+        g.progress = 0;
+        setWavePrompt(waveText('Volta pra zona e segura 💪', 'RETORNE À ZONA E SUSTENTE'), g.label, 0);
+        return;
+      }
+      if (now >= g.phaseEndsAt) {
+        beginStrengthPhase('lowering', now);
+        events.push({ type: 'phase', phase: 'lowering' });
+      }
+    } else if (g.phase === 'lowering') {
+      const downMs = clampWaveNum(cfg.downSec, 0.5, 10, 3) * 1000;
+      g.progress = Math.max(0, Math.min(1, elapsed / downMs));
+      if (strengthCondition(hands, canvasW, canvasH, 'lowering') && elapsed >= downMs * 0.65) {
+        completeStrengthRep(now, canvasW, canvasH, events);
+        return;
+      }
+    }
+    setWavePrompt(strengthPrompt(), g.currentSide === 'bilateral' ? 'DUAS MÃOS' : sideShort(g.currentSide), g.progress);
+  }
+
+  function updateCrossedArc(hands, canvasW, canvasH, now, events) {
+    const g = state.wave1;
+    const t = state.target;
+    const hand = hands[g.currentSide];
+    if (!t || !hand) return;
+    if (Math.hypot(hand.x - t.x, hand.y - t.y) > t.r + 14) return;
+    g.pathIndex += 1;
+    g.progress = g.pathIndex / Math.max(1, g.path.length);
+    if (g.pathIndex >= g.path.length) {
+      awardWavePoint(t.x, t.y, waveText('+1 Arco completo! 🌈', '+1 TRILHA COMPLETA'), g.currentSide, events);
+      createCrossedArc(canvasW, canvasH);
+    } else {
+      state.floatingTexts.push({ x: t.x, y: t.y - 16, text: '✓', alpha: 1, color: '#4ade80' });
+      updateCrossedArcTarget(canvasW, canvasH);
+      events.push({ type: 'checkpoint', index: g.pathIndex });
+    }
+  }
+
+  function updateHoldReach(hands, canvasW, canvasH, now, events) {
+    const g = state.wave1;
+    const holdHand = hands[g.holdSide];
+    const reachHand = hands[g.reachSide];
+    g.holdInside = !!(holdHand && g.holdZone &&
+      Math.hypot(holdHand.x - g.holdZone.x, holdHand.y - g.holdZone.y) <= g.holdZone.r + 12);
+    if (!reachHand || !state.target) return;
+    const touched = Math.hypot(reachHand.x - state.target.x, reachHand.y - state.target.y) <= state.target.r + 14;
+    if (!touched) return;
+    if (!g.holdInside) {
+      if (now - g.lastFeedbackAt > 1200) {
+        g.lastFeedbackAt = now;
+        gentleWaveFeedback(g.holdZone.x, g.holdZone.y,
+          waveText(`Segura com a ${sideName(g.holdSide)} ✋`, `${sideShort(g.holdSide)} NA ZONA!`), events);
+      }
+      return;
+    }
+    awardWavePoint(state.target.x, state.target.y, waveText('+1 Pegou!', '+1 ALCANCE'), g.reachSide, events);
+    g.reachesInRole += 1;
+    if (g.reachesInRole >= 3 && waveCfg().side !== 'right' && waveCfg().side !== 'left') {
+      setHoldReachRoles(g.reachSide, canvasW, canvasH);
+      events.push({ type: 'phase', phase: 'swap_roles' });
+    } else {
+      spawnHoldReachTarget(canvasW, canvasH);
+    }
+  }
+
+  function updateWave1Game(landmarks, canvasW, canvasH, now) {
+    if (!isWave1Mode() || state.focusMode === 'treasure_midline') return [];
+    now = typeof now === 'number' ? now : performance.now();
+    if (!state.wave1 || state.wave1.mode !== state.focusMode) {
+      startWave1Game(canvasW, canvasH, now);
+    }
+    const events = [];
+    const hands = getWaveHands(landmarks);
+    const previousUpdateAt = state.wave1.lastUpdateAt || now;
+    state.wave1.lastUpdateAt = previousUpdateAt;
+    // updateGoNoGo usa lastUpdateAt para pausar sem rastreio; atualiza depois.
+    const markUpdated = () => { if (state.wave1) state.wave1.lastUpdateAt = now; };
+    if (state.focusMode === 'go_no_go') updateGoNoGo(hands, canvasW, canvasH, now, events);
+    else if (state.focusMode === 'statue') updateStatue(hands, canvasW, canvasH, now, events);
+    else if (isStrengthMode()) updateStrength(hands, canvasW, canvasH, now, events);
+    else if (state.focusMode === 'crossed_arc') updateCrossedArc(hands, canvasW, canvasH, now, events);
+    else if (state.focusMode === 'hold_reach') updateHoldReach(hands, canvasW, canvasH, now, events);
+    markUpdated();
+    return events;
+  }
+
+  function confirmWave1Therapist(canvasW, canvasH, now) {
+    if (state.focusMode !== 'forearm_rotation' || !state.wave1 ||
+        state.wave1.phase !== 'awaiting_confirmation') return [];
+    now = typeof now === 'number' ? now : performance.now();
+    const events = [];
+    state.wave1.awaitingConfirmation = false;
+    completeStrengthRep(now, canvasW || state.drawRect.w, canvasH || state.drawRect.h, events);
+    return events;
+  }
+
   function spawnTarget(canvasW, canvasH) {
     if (state.segmentMode === 'full_body') {
       return spawnZoneChallenge();
+    }
+    if (isWave1Mode() && state.focusMode !== 'treasure_midline') {
+      return startWave1Game(canvasW, canvasH, performance.now());
     }
 
     const radius = getProportionalTargetRadius(canvasW, canvasH);
@@ -1302,7 +1968,12 @@ window.TheraModel = (function () {
     const limbType = 'upper';
     let requiredSide = null;
 
-    if (state.focusMode === 'midline' || state.focusMode === 'upper') {
+    if (state.focusMode === 'treasure_midline') {
+      const side = waveCfg().side;
+      requiredSide = (side === 'right' || side === 'left')
+        ? side
+        : (state.targetCount % 2 === 1 ? 'right' : 'left');
+    } else if (state.focusMode === 'midline' || state.focusMode === 'upper') {
       requiredSide = (state.targetCount % 2 === 1) ? 'right' : 'left';
     } else if (state.focusMode === 'right') {
       requiredSide = 'right';
@@ -1319,7 +1990,7 @@ window.TheraModel = (function () {
     const screenSideForLeftLimb = anatomicalRightOnRight ? 'left' : 'right';
 
     let desiredScreenSide = null;
-    if (state.focusMode === 'midline') {
+    if (state.focusMode === 'midline' || state.focusMode === 'treasure_midline') {
       desiredScreenSide = (requiredSide === 'right') ? screenSideForLeftLimb : screenSideForRightLimb;
     } else if (requiredSide === 'right') {
       desiredScreenSide = screenSideForRightLimb;
@@ -1353,14 +2024,20 @@ window.TheraModel = (function () {
       x = canvasW - x;
     }
 
-    const label = requiredSide === 'right' ? 'MÃO DIR.' : (requiredSide === 'left' ? 'MÃO ESQ.' : 'MÃO');
+    const isTreasure = state.focusMode === 'treasure_midline';
+    const label = isTreasure ? '★ TESOURO' : (requiredSide === 'right' ? 'MÃO DIR.' : (requiredSide === 'left' ? 'MÃO ESQ.' : 'MÃO'));
     const fullLimbName = getLimbDisplayName(limbType, requiredSide);
-    const isCrossing = (state.focusMode === 'midline');
-    const promptText = isCrossing
-      ? `Cruze o eixo Nariz-Esterno com: ${fullLimbName.toUpperCase()}`
-      : `Toque o alvo com: ${fullLimbName.toUpperCase()}`;
+    const isCrossing = (state.focusMode === 'midline' || isTreasure);
+    const promptText = isTreasure
+      ? waveText(`⭐ Pegue o tesouro do outro lado com a ${fullLimbName.toLowerCase()}!`, `TESOURO — CRUZE COM A ${fullLimbName.toUpperCase()}`)
+      : (isCrossing
+        ? `Cruze o eixo Nariz-Esterno com: ${fullLimbName.toUpperCase()}`
+        : `Toque o alvo com: ${fullLimbName.toUpperCase()}`);
 
     state.target = {
+      kind: isTreasure ? 'treasure' : 'legacy',
+      symbol: isTreasure ? '★' : '',
+      shape: 'circle',
       limbType,
       requiredSide,
       allowKnee: false,
@@ -1488,7 +2165,7 @@ window.TheraModel = (function () {
     state.floatingTexts.push({
       x: t.x,
       y: t.y - 10,
-      text: crossed ? `+1 Cruzamento (${reactionMs}ms)` : `+1 ${t.label} (${reactionMs}ms)`,
+      text: t.kind === 'treasure' ? '+1 Tesouro! ⭐' : (crossed ? `+1 Cruzamento (${reactionMs}ms)` : `+1 ${t.label} (${reactionMs}ms)`),
       alpha: 1,
       color: burstColor
     });
@@ -1762,6 +2439,11 @@ ${posturalBlock}`;
     getActiveEffectors,
     getBodyAxisX,
     evaluateEffectorContact,
+    isWave1Mode,
+    isStrengthMode,
+    startWave1Game,
+    updateWave1Game,
+    confirmWave1Therapist,
     buildAndSaveReport,
     getHistory,
     clearHistory
