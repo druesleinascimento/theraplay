@@ -1682,15 +1682,29 @@ window.TheraModel = (function () {
   }
 
   const ARENA_PHASES = [
-    { id: '1.1', name: 'Primeiro saque', goal: 4, maxBalls: 1, speed: 0.24 },
-    { id: '1.2', name: 'Alvos cruzados', goal: 5, maxBalls: 1, speed: 0.27 },
-    { id: '1.3', name: 'Chuva controlada', goal: 6, maxBalls: 3, speed: 0.30 },
-    { id: 'celebracao', name: 'Celebração da Arena', goal: 8, maxBalls: 2, speed: 0.28 }
+    { id: '1.1', name: 'Primeiro saque', goal: 4, maxBalls: 2, speed: 0.34 },
+    { id: '1.2', name: 'Alvos cruzados', goal: 5, maxBalls: 2, speed: 0.37 },
+    { id: '1.3', name: 'Chuva controlada', goal: 6, maxBalls: 3, speed: 0.40 },
+    { id: 'celebracao', name: 'Celebração da Arena', goal: 8, maxBalls: 3, speed: 0.38 }
   ];
-
+  // Ritmo da Arena: a dificuldade manda na velocidade e no respiro entre
+  // bolas. O fácil continua acessível, mas sem tempo morto; o normal tem
+  // cara de jogo e o difícil aperta velocidade/simultaneidade.
+  const ARENA_RHYTHM = {
+    easy:   { incoming: 0.78, outgoing: 0.84, spawnMs: 1450, missMs: 260, hitMs: 140, phaseMs: 950 },
+    normal: { incoming: 1.00, outgoing: 1.00, spawnMs: 1050, missMs: 180, hitMs: 80,  phaseMs: 850 },
+    hard:   { incoming: 1.18, outgoing: 1.12, spawnMs: 820,  missMs: 120, hitMs: 40,  phaseMs: 750 }
+  };
+  function arenaRhythm() {
+    return ARENA_RHYTHM[waveCfg().difficulty] || ARENA_RHYTHM.normal;
+  }
   function arenaDifficultyMultiplier() {
+    return arenaRhythm().incoming;
+  }
+  function arenaMaxBallsForPhase(phase) {
     const difficulty = waveCfg().difficulty;
-    return difficulty === 'easy' ? 0.76 : (difficulty === 'hard' ? 1.20 : 1);
+    if (difficulty === 'easy' && (phase.id === '1.3' || phase.id === 'celebracao')) return 2;
+    return phase.maxBalls;
   }
   function arenaPhase() {
     return ARENA_PHASES[Math.max(0, Math.min(ARENA_PHASES.length - 1, state.wave1.arenaPhaseIndex || 0))];
@@ -1718,6 +1732,9 @@ window.TheraModel = (function () {
   function updateArenaPrompt() {
     const g = state.wave1;
     const phase = arenaPhase();
+    const nextBall = (g.arenaBalls || []).find(ball => ball.state === 'incoming' || ball.state === 'waiting');
+    const nextBlock = nextBall && Array.isArray(g.arenaBlocks) ? chooseArenaBlock(nextBall, state.drawRect ? state.drawRect.w : 1000) : null;
+    g.arenaNextBlockId = nextBlock ? nextBlock.id : null;
     g.progress = Math.max(0, Math.min(1, g.arenaPhaseHits / Math.max(1, phase.goal)));
     setWavePrompt(arenaPrompt(), `ARENA ${phase.id === 'celebracao' ? '★' : phase.id}`, g.progress);
   }
@@ -1759,15 +1776,20 @@ window.TheraModel = (function () {
     ball.requiredSide = arenaRequiredSideForBall(ball.seq);
     const handSide = ball.requiredSide || (ball.seq % 2 === 0 ? 'right' : 'left');
     const sign = anatomicalScreenSign(handSide);
-    const lateral = frame.shoulderWidth * (0.42 + ((ball.seq * 37) % 40) / 100);
-    const vertical = frame.shoulderWidth * (-0.52 + ((ball.seq * 29) % 82) / 100);
+    const lateral = frame.shoulderWidth * (0.34 + ((ball.seq * 37) % 53) / 100);
+    const vertical = frame.shoulderWidth * (-0.62 + ((ball.seq * 29) % 101) / 100);
     ball.interceptX = Math.max(54, Math.min(canvasW - 54, frame.centerX + sign * lateral));
     ball.interceptY = Math.max(96, Math.min(canvasH - 64, frame.shoulderY + vertical));
     ball.x = canvasW / 2 + (ball.interceptX - canvasW / 2) * 0.18;
     ball.y = canvasH * 0.30 + (ball.interceptY - canvasH * 0.30) * 0.18;
     ball.z = 0.04;
     ball.r = 14;
-    ball.state = 'waiting';
+    // Curva lateral suave: desvia no caminho e volta para o ponto de rebote,
+    // então anima a trajetória sem mudar a regra da mão indicada.
+    ball.curvePx = (((ball.seq * 53) % 81) - 40) / 40 * Math.min(54, canvasW * 0.045);
+    ball.golden = ball.seq > 0 && ball.seq % 5 === 4;
+    ball.interceptR = Math.max(40, waveTargetRadius(canvasW, canvasH) * 0.72 + 26);
+    ball.state = delayMs > 0 ? 'waiting' : 'incoming';
     ball.readyAt = now + (delayMs || 0);
     ball.targetBlock = null;
     ball.fromX = ball.x;
@@ -1789,14 +1811,14 @@ window.TheraModel = (function () {
     g.phaseEndsAt = 0;
     g.arenaPhaseHits = 0;
     g.arenaBalls = [];
-    g.arenaSpawnAt = now + 450;
+    // Primeira bola quase imediata; a próxima já tem hora marcada para
+    // entrar escalonada, sem deixar a tela parada esperando.
+    g.arenaSpawnAt = now + arenaRhythm().spawnMs;
     g.arenaPausedNoHands = false;
     state.target = null;
     createArenaBlocks(canvasW, canvasH);
-    const difficulty = waveCfg().difficulty;
-    const maxBalls = phase.id === '1.3' && difficulty === 'easy' ? 2 : phase.maxBalls;
-    g.arenaMaxBalls = maxBalls;
-    spawnArenaBall(canvasW, canvasH, now, 450);
+    g.arenaMaxBalls = arenaMaxBallsForPhase(phase);
+    spawnArenaBall(canvasW, canvasH, now, 0);
     g.currentSide = waveCfg().side === 'bilateral' || phase.maxBalls > 1
       ? 'bilateral'
       : (g.arenaBalls[0].requiredSide || 'right');
@@ -1848,7 +1870,7 @@ window.TheraModel = (function () {
     }
     g.phase = 'phase_clear';
     g.phaseStartedAt = now;
-    g.phaseEndsAt = now + 1500;
+    g.phaseEndsAt = now + arenaRhythm().phaseMs;
     setWavePrompt(
       presentationText('Fase completa! Preparando a próxima...', '⭐ Fase completa! Vamos para a próxima!', 'FASE COMPLETA — PRÓXIMA FASE'),
       `ARENA ${'★'.repeat(g.arenaStars)}`, 1
@@ -1862,8 +1884,8 @@ window.TheraModel = (function () {
     block.active = false;
     block.brokenAt = now;
     if (!isLightweightMode()) {
-      for (let i = 0; i < 7; i++) {
-        const angle = (Math.PI * 2 * i) / 7;
+      for (let i = 0; i < 9; i++) {
+        const angle = (Math.PI * 2 * i) / 9;
         g.arenaFragments.push({
           x: block.x, y: block.y,
           vx: Math.cos(angle) * (55 + i * 7),
@@ -1873,7 +1895,7 @@ window.TheraModel = (function () {
           bornAt: now
         });
       }
-      if (g.arenaFragments.length > 42) g.arenaFragments.splice(0, g.arenaFragments.length - 42);
+      if (g.arenaFragments.length > 48) g.arenaFragments.splice(0, g.arenaFragments.length - 48);
     }
     g.arenaPhaseHits += 1;
     g.arenaStreak += 1;
@@ -1881,6 +1903,19 @@ window.TheraModel = (function () {
     awardWavePoint(block.x, block.y,
       presentationText('+1 Alvo derrubado!', '+1 ⭐ Isso!', '+1 ALVO'),
       ball.requiredSide, events);
+    if (ball.golden) {
+      awardWavePoint(block.x, block.y - block.r * 1.5,
+        presentationText('+1 Bola dourada!', '+1 ⭐ Bola dourada!', '+1 BÔNUS'),
+        ball.requiredSide, events);
+    }
+    if (g.arenaStreak >= 2) {
+      state.floatingTexts.push({
+        x: block.x, y: block.y + block.r + 18,
+        text: presentationText(`Sequência x${g.arenaStreak}!`, `⭐ Sequência x${g.arenaStreak}!`, `SEQUÊNCIA x${g.arenaStreak}`),
+        alpha: 1, color: '#facc15'
+      });
+      if (state.floatingTexts.length > 8) state.floatingTexts.splice(0, state.floatingTexts.length - 8);
+    }
     if (g.arenaStreak > 0 && g.arenaStreak % 3 === 0) {
       awardWavePoint(block.x, block.y - block.r,
         presentationText('+1 Bônus de sequência!', '+1 ⭐ Sequência!', '+1 SEQUÊNCIA'),
@@ -1891,7 +1926,7 @@ window.TheraModel = (function () {
       return;
     }
     updateArenaPrompt();
-    resetArenaBall(ball, canvasW, canvasH, now, 380);
+    resetArenaBall(ball, canvasW, canvasH, now, arenaRhythm().hitMs);
   }
   function updateArenaBalls(hands, canvasW, canvasH, now, events) {
     const g = state.wave1;
@@ -1940,7 +1975,7 @@ window.TheraModel = (function () {
     const phase = arenaPhase();
     if (g.arenaBalls.length < g.arenaMaxBalls && now >= g.arenaSpawnAt) {
       spawnArenaBall(canvasW, canvasH, now, 0);
-      g.arenaSpawnAt = now + 950;
+      g.arenaSpawnAt = now + arenaRhythm().spawnMs;
     }
 
     const nearRadius = Math.max(34, waveTargetRadius(canvasW, canvasH) * 0.72);
@@ -1951,17 +1986,22 @@ window.TheraModel = (function () {
       }
       if (!isLightweightMode() && ball.state !== 'waiting') {
         ball.trail.push({ x: ball.x, y: ball.y, r: Math.max(3, ball.r * 0.45) });
-        if (ball.trail.length > 5) ball.trail.shift();
+        if (ball.trail.length > 7) ball.trail.shift();
       } else if (ball.trail.length) {
         ball.trail = [];
       }
 
       if (ball.state === 'incoming') {
-        ball.z += phase.speed * arenaDifficultyMultiplier() * dt;
+        // Aceleração perceptível ao se aproximar: sai do fundo com leitura
+        // tranquila e chega com energia, sem encurtar demais a janela.
+        const approachBoost = 0.78 + Math.max(0, Math.min(1, ball.z)) * 0.55;
+        ball.z += phase.speed * arenaDifficultyMultiplier() * approachBoost * dt;
         const depth = Math.max(0, Math.min(1, ball.z));
-        ball.x = canvasW / 2 + (ball.interceptX - canvasW / 2) * (0.18 + depth * 0.82);
+        ball.x = canvasW / 2 + (ball.interceptX - canvasW / 2) * (0.18 + depth * 0.82)
+          + Math.sin(depth * Math.PI) * (ball.curvePx || 0);
         ball.y = canvasH * 0.30 + (ball.interceptY - canvasH * 0.30) * (0.18 + depth * 0.82);
-        ball.r = 13 + (nearRadius - 13) * depth;
+        ball.r = 13 + (nearRadius - 13) * Math.pow(depth, 1.25);
+        ball.interceptR = nearRadius + 26;
 
         if (ball.z >= 0.78 && ball.z <= 1.10) {
           const allowedSides = ball.requiredSide ? [ball.requiredSide] : ['right', 'left'];
@@ -1974,7 +2014,7 @@ window.TheraModel = (function () {
             ball.fromY = ball.y;
             ball.targetBlock = chooseArenaBlock(ball, canvasW);
             if (!ball.targetBlock) {
-              resetArenaBall(ball, canvasW, canvasH, now, 300);
+              resetArenaBall(ball, canvasW, canvasH, now, arenaRhythm().missMs);
             } else {
               state.floatingTexts.push({
                 x: ball.x, y: ball.y - ball.r - 8,
@@ -2001,18 +2041,20 @@ window.TheraModel = (function () {
             presentationText('Quase! A próxima bola já vem', '⭐ Quase! Tenta a próxima!', 'QUASE — PRÓXIMA BOLA'),
             events);
           events.push({ type: 'arena_missed' });
-          resetArenaBall(ball, canvasW, canvasH, now, 650);
+          resetArenaBall(ball, canvasW, canvasH, now, arenaRhythm().missMs);
         }
       } else if (ball.state === 'outgoing') {
-        ball.z -= 0.62 * dt;
+        // Retorno rápido e impactante: o prêmio do rebote aparece logo.
+        ball.z -= 1.05 * arenaRhythm().outgoing * dt;
         const depth = Math.max(0, Math.min(1, ball.z));
         const block = ball.targetBlock;
         if (!block) {
-          resetArenaBall(ball, canvasW, canvasH, now, 250);
+          resetArenaBall(ball, canvasW, canvasH, now, arenaRhythm().missMs);
           continue;
         }
         ball.x = block.x + (ball.fromX - block.x) * depth;
-        ball.y = block.y + (ball.fromY - block.y) * depth;
+        ball.y = block.y + (ball.fromY - block.y) * depth
+          - Math.sin((1 - depth) * Math.PI) * Math.min(30, canvasH * 0.04);
         ball.r = Math.max(12, nearRadius * (0.38 + depth * 0.62));
         if (ball.z <= 0.06) hitArenaBlock(ball, canvasW, canvasH, now, events);
       }

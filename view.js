@@ -996,15 +996,28 @@ window.TheraView = (function () {
     const palette = arenaPalette(st);
     const lightweight = !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle;
 
+    const nowMs = performance.now();
     (g.arenaBlocks || []).forEach(block => {
+      const targeted = block.active && (g.arenaBalls || []).some(ball => ball.state === 'outgoing' && ball.targetBlock === block);
+      const isNext = block.active && !targeted && g.arenaNextBlockId === block.id;
+      const pulse = lightweight || !block.active ? 1 : 1 + Math.sin(nowMs / 240 + (block.pulse || 0)) * (isNext ? 0.07 : 0.025);
       ctx.save();
+      if (targeted || isNext) {
+        ctx.beginPath();
+        ctx.arc(block.x, block.y, block.r * (targeted ? 1.28 : 1.18), 0, Math.PI * 2);
+        ctx.strokeStyle = targeted ? '#facc15' : 'rgba(255,255,255,0.85)';
+        ctx.lineWidth = targeted ? 5 : 3;
+        ctx.setLineDash(targeted ? [] : [7, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       ctx.globalAlpha = block.active ? 1 : 0.28;
       ctx.beginPath();
-      ctx.arc(block.x, block.y, block.r, 0, Math.PI * 2);
+      ctx.arc(block.x, block.y, block.r * pulse, 0, Math.PI * 2);
       ctx.fillStyle = block.active ? palette.block : '#475569';
       ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = targeted ? 5 : 3;
+      ctx.strokeStyle = targeted ? '#facc15' : '#ffffff';
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 ${Math.max(18, block.r * 0.72)}px system-ui, sans-serif`;
@@ -1025,6 +1038,21 @@ window.TheraView = (function () {
     (g.arenaBalls || []).forEach(ball => {
       if (ball.state === 'waiting') return;
       ctx.save();
+      if (ball.state === 'incoming' && typeof ball.interceptX === 'number') {
+        const inWindow = ball.z >= 0.72 && ball.z <= 1.10;
+        const ringR = (ball.interceptR || ball.r + 26) * (lightweight ? 1 : 1 + Math.sin(nowMs / 130) * 0.035);
+        ctx.beginPath();
+        ctx.arc(ball.interceptX, ball.interceptY, ringR, 0, Math.PI * 2);
+        ctx.strokeStyle = inWindow ? '#facc15' : 'rgba(255,255,255,0.72)';
+        ctx.lineWidth = inWindow ? 6 : 3;
+        ctx.setLineDash(inWindow ? [] : [9, 8]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(ball.interceptX, ball.interceptY, 5, 0, Math.PI * 2);
+        ctx.fillStyle = inWindow ? '#facc15' : 'rgba(255,255,255,0.85)';
+        ctx.fill();
+      }
       if (!lightweight && ball.trail && ball.trail.length) {
         ball.trail.forEach((point, i) => {
           ctx.globalAlpha = 0.10 + i * 0.045;
@@ -1037,14 +1065,15 @@ window.TheraView = (function () {
       ctx.beginPath(); ctx.ellipse(ball.x, ball.y + ball.r * 0.92, ball.r * 0.72, ball.r * 0.22, 0, 0, Math.PI * 2); ctx.fill();
       const impact = ball.impactUntil && performance.now() < ball.impactUntil;
       ctx.beginPath(); ctx.ellipse(ball.x, ball.y, ball.r * (impact ? 1.18 : 1), ball.r * (impact ? 0.82 : 1), 0, 0, Math.PI * 2);
-      ctx.fillStyle = palette.ball; ctx.fill();
+      ctx.fillStyle = ball.golden ? '#facc15' : palette.ball; ctx.fill();
       ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.stroke();
       ctx.strokeStyle = 'rgba(255,255,255,0.78)';
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r * 0.62, -0.7, 0.9); ctx.stroke();
       ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r * 0.62, Math.PI - 0.9, Math.PI + 0.7); ctx.stroke();
       if (ball.state === 'incoming' && ball.z > 0.42) {
-        const label = ball.requiredSide === 'right' ? 'DIR.' : (ball.requiredSide === 'left' ? 'ESQ.' : 'MÃO!');
+        const handLabel = ball.requiredSide === 'right' ? 'DIR.' : (ball.requiredSide === 'left' ? 'ESQ.' : 'MÃO!');
+        const label = ball.golden ? `★ ${handLabel}` : handLabel;
         ctx.fillStyle = 'rgba(15,23,42,0.88)';
         const labelW = Math.max(48, ball.r * 1.45);
         ctx.beginPath(); ctx.roundRect(ball.x - labelW / 2, ball.y - ball.r - 28, labelW, 22, 8); ctx.fill();
@@ -1071,7 +1100,8 @@ window.TheraView = (function () {
     ctx.font = `900 ${Math.max(14, Math.min(20, w * 0.019))}px system-ui, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const stars = '★'.repeat(g.arenaStars || 0) + '☆'.repeat(Math.max(0, 3 - (g.arenaStars || 0)));
-    ctx.fillText(`${phaseNames[idx]}  •  ${g.arenaPhaseHits || 0}/${goals[idx]} alvos  •  ${stars}`, w / 2, bannerY + 23);
+    const streakText = (g.arenaStreak || 0) >= 2 ? `  •  Sequência x${g.arenaStreak}` : '';
+    ctx.fillText(`${phaseNames[idx]}  •  ${g.arenaPhaseHits || 0}/${goals[idx]} alvos  •  ${stars}${streakText}`, w / 2, bannerY + 23);
     ctx.restore();
   }
 
