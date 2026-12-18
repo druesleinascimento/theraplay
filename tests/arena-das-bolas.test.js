@@ -223,4 +223,81 @@ forceBlockHit(lm, 100);
 ok(Model.state.wave1.arenaFragments.length === 0, 'modo leve não cria fragmentos');
 ok(Model.state.particles.length === 0 && Model.state.shockwaves.length === 0, 'modo leve suprime partículas e ondas de impacto');
 
+
+// Ritmo novo: primeira bola imediata, chegada dinâmica e dificuldade mandando.
+function measureArrival(difficulty) {
+  const localLm = setup({ side: 'right', difficulty });
+  Model.startWave1Game(W, H, 0);
+  const first = Model.state.wave1.arenaBalls[0];
+  ok(first.state === 'incoming' && first.readyAt === 0, `${difficulty}: primeira bola entra sem espera`);
+  setArm(localLm, 'right', [620, 470], [620, 610]);
+  setArm(localLm, 'left', [380, 470], [380, 610]);
+  let t = 0;
+  while (first.z < 0.78 && t < 6000) {
+    t += 16;
+    Model.updateWave1Game(localLm, W, H, t);
+  }
+  return { lm: localLm, ball: first, arrivalMs: t };
+}
+const easyArrival = measureArrival('easy');
+const normalArrival = measureArrival('normal');
+const hardArrival = measureArrival('hard');
+ok(normalArrival.arrivalMs >= 1700 && normalArrival.arrivalMs <= 2400, `normal chega à janela em ritmo de jogo (${normalArrival.arrivalMs}ms)`);
+ok(easyArrival.arrivalMs > normalArrival.arrivalMs && easyArrival.arrivalMs <= 3300, `fácil é mais acessível sem ficar parado (${easyArrival.arrivalMs}ms)`);
+ok(hardArrival.arrivalMs < normalArrival.arrivalMs && hardArrival.arrivalMs >= 1300, `difícil aperta a chegada (${hardArrival.arrivalMs}ms)`);
+ok(Math.abs(normalArrival.ball.curvePx) > 0 && normalArrival.ball.interceptR > normalArrival.ball.r, 'trajetória tem curva e anel de rebote definido');
+
+// Segunda bola escalonada: entra enquanto a primeira ainda está em jogo.
+function secondBallAt(difficulty, untilMs) {
+  const localLm = setup({ side: 'right', difficulty });
+  Model.startWave1Game(W, H, 0);
+  for (let t = 16; t <= untilMs; t += 16) Model.updateWave1Game(localLm, W, H, t);
+  return Model.state.wave1.arenaBalls.length;
+}
+ok(secondBallAt('normal', 1100) === 2, 'normal: segunda bola entra escalonada na fase 1.1');
+ok(secondBallAt('easy', 1100) === 1 && secondBallAt('easy', 1500) === 2, 'fácil: segunda bola entra com mais respiro');
+ok(secondBallAt('hard', 850) === 2, 'difícil: segunda bola entra mais cedo');
+
+// Retorno ao alvo rápido depois do rebote.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+ball = Model.state.wave1.arenaBalls[0];
+ball.state = 'incoming'; ball.z = 0.9; ball.x = 700; ball.y = 300; ball.interceptX = 700; ball.interceptY = 300; ball.r = 44;
+putHandOnBall(lm, 'right', ball);
+Model.updateWave1Game(lm, W, H, 16);
+let returnMs = 0;
+while (Model.state.wave1.arenaPhaseHits === 0 && returnMs < 3000) {
+  returnMs += 16;
+  Model.updateWave1Game(lm, W, H, 16 + returnMs);
+}
+ok(returnMs >= 500 && returnMs <= 1000, `retorno ao alvo é rápido e impactante (${returnMs}ms)`);
+ok(ball.readyAt - (16 + returnMs) <= 140, 'depois do acerto a próxima bola quase não espera');
+
+// Erro reposiciona rápido, sem punição.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+ball = Model.state.wave1.arenaBalls[0];
+ball.state = 'incoming'; ball.z = 1.11;
+Model.updateWave1Game(lm, W, H, 1000);
+ok(ball.state === 'waiting' && ball.readyAt - 1000 <= 260, 'erro gera nova chance rápida');
+Model.updateWave1Game(lm, W, H, ball.readyAt + 1);
+ok(ball.state === 'incoming', 'bola de reposição volta a se aproximar logo após o erro');
+
+// Transição de fase curta e celebrativa.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+now = 0;
+completeCurrentPhase();
+ok(Model.state.wave1.phaseEndsAt - now <= 950, 'transição entre fases não passa de 950ms no normal');
+
+// Bola dourada ocasional dá bônus sem mudar a regra da mão.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+ball = Model.state.wave1.arenaBalls[0];
+ball.golden = true;
+const scoreBeforeGolden = Model.state.score;
+forceBlockHit(lm, 50);
+ok(Model.state.score >= scoreBeforeGolden + 2, 'bola dourada vale ponto do alvo + bônus');
+ok(Model.state.floatingTexts.some(item => item.text.includes('dourada')), 'bônus da bola dourada é comunicado na tela');
+
 console.log(`OK — ${checks} verificações da Arena das Bolas passaram.`);
