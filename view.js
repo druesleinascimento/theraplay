@@ -68,6 +68,36 @@ window.TheraView = (function () {
       sizeBlock.classList.toggle('hidden', cfg.showTargetSize === false);
     }
 
+    const mapEl = document.getElementById('adventureMap');
+    if (mapEl) {
+      if (model.state.segmentMode !== 'upper_body' || !Array.isArray(model.ADVENTURE_WORLDS)) {
+        mapEl.innerHTML = '';
+      } else {
+        const stars = model.state.adventure ? model.state.adventure.arenaStars || 0 : 0;
+        mapEl.innerHTML = `
+          <div class="rounded-3xl border border-cyan-400/40 bg-gradient-to-r from-cyan-950/90 via-slate-950/90 to-emerald-950/90 p-2.5">
+            <div class="flex items-center justify-between gap-2 px-1 pb-2">
+              <strong class="text-[11px] font-black uppercase tracking-wider text-cyan-200">Mapa da aventura</strong>
+              <span class="text-[10px] font-bold text-amber-300">Arena ${'★'.repeat(stars)}${'☆'.repeat(Math.max(0, 3 - stars))}</span>
+            </div>
+            <div class="grid grid-cols-5 gap-1.5">
+              ${model.ADVENTURE_WORLDS.map(world => {
+                const active = world.playable && model.state.focusMode === world.id;
+                const cls = active
+                  ? 'border-amber-300 bg-amber-400/20 text-white shadow'
+                  : (world.playable ? 'border-cyan-400/60 bg-cyan-500/15 text-white hover:border-cyan-300' : 'border-slate-800 bg-slate-900/70 text-slate-500');
+                return `<button type="button" ${world.playable ? `data-focus="${world.id}"` : 'disabled'} class="adventure-world min-w-0 rounded-2xl border-2 px-1.5 py-2 text-center ${cls} ${world.playable ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'}">
+                  <span class="block text-lg leading-none">${world.icon}</span>
+                  <span class="block text-[10px] sm:text-[11px] font-black leading-tight mt-1">${world.number}. ${world.name}</span>
+                  <span class="hidden sm:block text-[9px] leading-tight mt-0.5 opacity-80">${world.desc}</span>
+                  <span class="block text-[8px] font-black uppercase mt-1 ${world.playable ? 'text-emerald-300' : 'text-amber-300/80'}">${world.playable ? 'Jogar' : 'Em breve'}</span>
+                </button>`;
+              }).join('')}
+            </div>
+          </div>`;
+      }
+    }
+
     const listEl = document.getElementById('focusCardsList');
     listEl.innerHTML = cfg.focusOptions.map(opt => {
       const active = opt.value === model.state.focusMode;
@@ -105,7 +135,7 @@ window.TheraView = (function () {
         const el = document.getElementById(id);
         if (el && document.activeElement !== el) el.value = value;
       };
-      setVal('cfgPresentation', cfgT.presentation || 'kids');
+      setVal('cfgPresentation', cfgT.presentation || 'universal');
       setVal('cfgPosition', cfgT.position || 'seated');
       setVal('cfgSide', cfgT.side || 'alternating');
       setVal('cfgDifficulty', cfgT.difficulty || 'normal');
@@ -117,6 +147,8 @@ window.TheraView = (function () {
       setVal('cfgHoldSec', cfgT.holdSec ?? 3);
       setVal('cfgDownSec', cfgT.downSec ?? 3);
       setVal('cfgRestSec', cfgT.restSec ?? 30);
+      const lightweightEl = document.getElementById('cfgLightweight');
+      if (lightweightEl) lightweightEl.checked = !!cfgT.lightweight;
       const loadFields = document.getElementById('loadConfigFields');
       if (loadFields) {
         const showLoad = isUpper && typeof model.isStrengthMode === 'function' && model.isStrengthMode();
@@ -124,9 +156,11 @@ window.TheraView = (function () {
       }
       const hint = document.getElementById('therapistPanelHint');
       if (hint) {
-        hint.textContent = model.state.focusMode === 'forearm_rotation'
-          ? 'B4 assistido pelo terapeuta'
-          : 'Onda 1 MMSS';
+        hint.textContent = model.state.focusMode === 'arena_balls'
+          ? 'Arena universal • TheraKids/arcade opcionais'
+          : (model.state.focusMode === 'forearm_rotation'
+            ? 'B4 assistido pelo terapeuta'
+            : 'Aventura + Onda 1 MMSS');
       }
     }
   }
@@ -827,7 +861,7 @@ window.TheraView = (function () {
     if (!t) return;
     t.pulse = ((t.pulse || 0) + 0.09) % (Math.PI * 2);
     const pulseR = t.r + Math.sin(t.pulse) * (isMain ? 5 : 2);
-    const kids = !st.therapistConfig || st.therapistConfig.presentation !== 'arcade';
+    const kids = !!st.therapistConfig && st.therapistConfig.presentation === 'kids';
     let fill = t.requiredSide === 'left' ? '#0284c7' : '#16a34a';
     let halo = t.requiredSide === 'left' ? 'rgba(14,165,233,0.32)' : 'rgba(34,197,94,0.28)';
     let stroke = '#ffffff';
@@ -883,10 +917,169 @@ window.TheraView = (function () {
     ctx.restore();
   }
 
+  function arenaPalette(st) {
+    const presentation = st.therapistConfig && st.therapistConfig.presentation;
+    if (presentation === 'kids') {
+      return { sky: 'rgba(125,211,252,0.34)', wall: 'rgba(254,249,195,0.88)', floor: 'rgba(74,222,128,0.34)', line: '#ffffff', accent: '#f472b6', block: '#fb923c', ball: '#facc15' };
+    }
+    if (presentation === 'arcade') {
+      return { sky: 'rgba(2,6,23,0.58)', wall: 'rgba(15,23,42,0.90)', floor: 'rgba(8,47,73,0.52)', line: '#22d3ee', accent: '#a3e635', block: '#0891b2', ball: '#a3e635' };
+    }
+    return { sky: 'rgba(8,145,178,0.30)', wall: 'rgba(224,242,254,0.86)', floor: 'rgba(21,128,61,0.34)', line: '#ffffff', accent: '#f97316', block: '#0284c7', ball: '#f97316' };
+  }
+
+  function drawArenaScenario(st, w, h) {
+    const g = st.wave1;
+    if (!g || st.focusMode !== 'arena_balls') return;
+    const palette = arenaPalette(st);
+    const lightweight = !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle;
+    ctx.save();
+    ctx.fillStyle = palette.sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Corredor/arena em camadas 2D: poucas formas, sem imagem ou vídeo.
+    const farX = w * 0.23, farY = h * 0.13, farW = w * 0.54, farH = h * 0.43;
+    ctx.fillStyle = palette.wall;
+    ctx.beginPath(); ctx.roundRect(farX, farY, farW, farH, 22); ctx.fill();
+    ctx.strokeStyle = palette.line;
+    ctx.lineWidth = st.projectorMode ? 5 : 3;
+    ctx.stroke();
+
+    ctx.fillStyle = palette.floor;
+    ctx.beginPath();
+    ctx.moveTo(farX, farY + farH);
+    ctx.lineTo(farX + farW, farY + farH);
+    ctx.lineTo(w * 0.96, h);
+    ctx.lineTo(w * 0.04, h);
+    ctx.closePath(); ctx.fill();
+
+    ctx.strokeStyle = palette.line;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 2;
+    [[farX, farY, 0, 0], [farX + farW, farY, w, 0], [farX, farY + farH, w * 0.04, h], [farX + farW, farY + farH, w * 0.96, h]]
+      .forEach(([x1, y1, x2, y2]) => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); });
+    if (!lightweight) {
+      ctx.globalAlpha = 0.42;
+      for (let i = 1; i <= 3; i++) {
+        const y = farY + farH + (h - farY - farH) * (i / 4);
+        const inset = w * 0.04 + (farX - w * 0.04) * (1 - i / 4);
+        ctx.beginPath(); ctx.moveTo(inset, y); ctx.lineTo(w - inset, y); ctx.stroke();
+      }
+      // Arquibancada simples: pontos grandes e limitados, só no modo normal.
+      ctx.globalAlpha = 0.75;
+      const presentation = st.therapistConfig && st.therapistConfig.presentation;
+      const crowd = presentation === 'kids'
+        ? ['#f472b6', '#facc15', '#38bdf8', '#4ade80']
+        : (presentation === 'arcade' ? ['#164e63', '#365314', '#155e75'] : ['#f97316', '#0284c7', '#16a34a', '#facc15']);
+      for (let row = 0; row < 2; row++) {
+        for (let i = 0; i < 12; i++) {
+          ctx.fillStyle = crowd[(i + row) % crowd.length];
+          ctx.beginPath();
+          ctx.arc(w * 0.055 + i * w * 0.014, h * (0.20 + row * 0.055), Math.max(3, w * 0.004), 0, Math.PI * 2);
+          ctx.arc(w * 0.945 - i * w * 0.014, h * (0.20 + row * 0.055), Math.max(3, w * 0.004), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = palette.accent;
+    ctx.font = `900 ${Math.max(15, Math.min(24, w * 0.022))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    const presentation = st.therapistConfig && st.therapistConfig.presentation;
+    ctx.fillText(presentation === 'kids' ? '🏐 ARENA DAS BOLINHAS ⭐' : (presentation === 'arcade' ? 'ARENA // BOLAS' : 'ARENA DAS BOLAS'), w / 2, farY + 28);
+    ctx.restore();
+  }
+
+  function drawArenaGame(st, w, h) {
+    const g = st.wave1;
+    if (!g) return;
+    const palette = arenaPalette(st);
+    const lightweight = !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle;
+
+    (g.arenaBlocks || []).forEach(block => {
+      ctx.save();
+      ctx.globalAlpha = block.active ? 1 : 0.28;
+      ctx.beginPath();
+      ctx.arc(block.x, block.y, block.r, 0, Math.PI * 2);
+      ctx.fillStyle = block.active ? palette.block : '#475569';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `900 ${Math.max(18, block.r * 0.72)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(block.active ? '★' : '✓', block.x, block.y + 1);
+      ctx.restore();
+    });
+
+    (g.arenaFragments || []).forEach(fragment => {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, fragment.alpha);
+      ctx.fillStyle = palette.block;
+      ctx.beginPath(); ctx.arc(fragment.x, fragment.y, fragment.r, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    });
+
+    (g.arenaBalls || []).forEach(ball => {
+      if (ball.state === 'waiting') return;
+      ctx.save();
+      if (!lightweight && ball.trail && ball.trail.length) {
+        ball.trail.forEach((point, i) => {
+          ctx.globalAlpha = 0.10 + i * 0.045;
+          ctx.fillStyle = palette.ball;
+          ctx.beginPath(); ctx.arc(point.x, point.y, point.r, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = 'rgba(15,23,42,0.28)';
+      ctx.beginPath(); ctx.ellipse(ball.x, ball.y + ball.r * 0.92, ball.r * 0.72, ball.r * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+      const impact = ball.impactUntil && performance.now() < ball.impactUntil;
+      ctx.beginPath(); ctx.ellipse(ball.x, ball.y, ball.r * (impact ? 1.18 : 1), ball.r * (impact ? 0.82 : 1), 0, 0, Math.PI * 2);
+      ctx.fillStyle = palette.ball; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.78)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r * 0.62, -0.7, 0.9); ctx.stroke();
+      ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r * 0.62, Math.PI - 0.9, Math.PI + 0.7); ctx.stroke();
+      if (ball.state === 'incoming' && ball.z > 0.42) {
+        const label = ball.requiredSide === 'right' ? 'DIR.' : (ball.requiredSide === 'left' ? 'ESQ.' : 'MÃO!');
+        ctx.fillStyle = 'rgba(15,23,42,0.88)';
+        const labelW = Math.max(48, ball.r * 1.45);
+        ctx.beginPath(); ctx.roundRect(ball.x - labelW / 2, ball.y - ball.r - 28, labelW, 22, 8); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 12px system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(label, ball.x, ball.y - ball.r - 16);
+      }
+      ctx.restore();
+    });
+
+    const phaseNames = ['1.1 Primeiro saque', '1.2 Alvos cruzados', '1.3 Chuva controlada', 'Celebração'];
+    const goals = [4, 5, 6, 8];
+    const idx = Math.max(0, Math.min(3, g.arenaPhaseIndex || 0));
+    const bannerW = Math.min(w - 32, 620);
+    const bannerX = (w - bannerW) / 2;
+    const bannerY = h - 72;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15,23,42,0.88)';
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(bannerX, bannerY, bannerW, 46, 16); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 ${Math.max(14, Math.min(20, w * 0.019))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const stars = '★'.repeat(g.arenaStars || 0) + '☆'.repeat(Math.max(0, 3 - (g.arenaStars || 0)));
+    ctx.fillText(`${phaseNames[idx]}  •  ${g.arenaPhaseHits || 0}/${goals[idx]} alvos  •  ${stars}`, w / 2, bannerY + 23);
+    ctx.restore();
+  }
+
   function drawWaveOverlay(st, w, h) {
     const g = st.wave1;
     if (!g) return;
-    const kids = !st.therapistConfig || st.therapistConfig.presentation !== 'arcade';
+    if (st.focusMode === 'arena_balls') { drawArenaGame(st, w, h); return; }
+    const kids = !!st.therapistConfig && st.therapistConfig.presentation === 'kids';
 
     if (st.focusMode === 'crossed_arc' && Array.isArray(g.path) && g.path.length) {
       ctx.save();
@@ -1030,6 +1223,7 @@ window.TheraView = (function () {
       }
     } else {
       const t = st.target;
+      drawArenaScenario(st, w, h);
 
       if (personDetected) {
         const axisX = model.getBodyAxisX(landmarks, w);
@@ -1056,7 +1250,8 @@ window.TheraView = (function () {
           const waveSides = st.wave1
             ? (st.focusMode === 'statue'
               ? ['right', 'left']
-              : [st.wave1.currentSide, st.wave1.holdSide, st.wave1.reachSide].filter(Boolean))
+              : [st.wave1.currentSide, st.wave1.holdSide, st.wave1.reachSide,
+                  ...(Array.isArray(st.wave1.arenaBalls) ? st.wave1.arenaBalls.map(ball => ball.requiredSide || 'bilateral') : [])].filter(Boolean))
             : [];
           const isLockedActiveLimb = st.wave1
             ? (waveSides.includes('bilateral') || waveSides.includes(eff.side))
@@ -1194,6 +1389,12 @@ window.TheraView = (function () {
         : `Você fez ${reportData.score} pontos!`;
     }
 
+    const heroStars = document.getElementById('scoreHeroStars');
+    if (heroStars) {
+      const stars = Math.max(0, Math.min(3, reportData.arenaStars || 0));
+      heroStars.textContent = stars ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : '';
+      heroStars.classList.toggle('hidden', !stars);
+    }
     document.getElementById('statHits').textContent = reportData.score;
     document.getElementById('statAvgReaction').textContent = reportData.avgAll ? `${reportData.avgAll} ms` : '--';
     document.getElementById('statSymmetry').textContent = reportData.totalSideHits ? `${reportData.symmetryPct}%` : '--';

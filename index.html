@@ -78,6 +78,20 @@
         Informe o nome ou código do paciente para iniciar a sessão. Ao final, a pontuação aparece na tela e o vídeo da sessão pode ser salvo.
       </p>
 
+      <div class="mt-4 rounded-2xl border border-cyan-400/30 bg-gradient-to-r from-cyan-950/80 via-slate-950/80 to-emerald-950/80 p-3">
+        <div class="flex items-center justify-between gap-2">
+          <strong class="text-[11px] font-black uppercase tracking-wider text-cyan-200">Mapa da aventura</strong>
+          <span class="text-[10px] font-black text-amber-300">🏐 Arena pronta para jogar</span>
+        </div>
+        <div class="grid grid-cols-5 gap-1.5 mt-2 text-center">
+          <div class="rounded-xl bg-amber-400/20 border border-amber-300/60 px-1 py-2"><span class="block text-lg">🏐</span><span class="block text-[9px] font-black text-white leading-tight">Arena</span></div>
+          <div class="rounded-xl bg-slate-900/80 border border-slate-800 px-1 py-2 opacity-70"><span class="block text-lg">🫧</span><span class="block text-[9px] font-bold text-slate-300 leading-tight">Tanque</span></div>
+          <div class="rounded-xl bg-slate-900/80 border border-slate-800 px-1 py-2 opacity-70"><span class="block text-lg">🛶</span><span class="block text-[9px] font-bold text-slate-300 leading-tight">Rio</span></div>
+          <div class="rounded-xl bg-slate-900/80 border border-slate-800 px-1 py-2 opacity-70"><span class="block text-lg">🌲</span><span class="block text-[9px] font-bold text-slate-300 leading-tight">Trilha</span></div>
+          <div class="rounded-xl bg-slate-900/80 border border-slate-800 px-1 py-2 opacity-70"><span class="block text-lg">🌌</span><span class="block text-[9px] font-bold text-slate-300 leading-tight">Estação</span></div>
+        </div>
+      </div>
+
       <div class="mt-4">
         <label for="inputPatient" class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mb-1.5">
           Identificação do Paciente
@@ -88,7 +102,7 @@
 
       <button id="btnGoPosture" type="button"
         class="mt-5 w-full py-3.5 px-5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-black text-sm sm:text-base tracking-wide shadow-lg transition cursor-pointer">
-        AVANÇAR: ENQUADRAMENTO →
+        COMEÇAR A AVENTURA →
       </button>
     </main>
 
@@ -112,7 +126,7 @@
     <div class="my-auto max-w-4xl w-full mx-auto min-h-0 overflow-y-auto">
       <div class="text-center mb-4">
         <h2 class="text-xl sm:text-2xl font-black text-white">Selecione o Plano Corporal</h2>
-        <p class="text-xs sm:text-sm text-slate-300 mt-1">Foco atual: Membros Superiores — Onda 1 com 9 jogos. Corpo Inteiro/deslocamento lateral está em standby para otimização.</p>
+        <p class="text-xs sm:text-sm text-slate-300 mt-1">Aventura universal de Membros Superiores, com Arena das Bolas e Onda 1. Corpo Inteiro/deslocamento lateral está em standby para otimização.</p>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
@@ -207,7 +221,8 @@
           <h3 class="text-sm font-black text-white">Objetivo Motor da Sessão</h3>
           <span id="setupFocusHint" class="text-[10px] font-bold text-emerald-300">Trava Axial + Extremidade</span>
         </div>
-        <div id="focusCardsList" class="space-y-1.5 overflow-y-auto max-h-[56dvh] pr-1"></div>
+        <div id="adventureMap" class="mb-2.5"></div>
+        <div id="focusCardsList" class="space-y-1.5 overflow-y-auto max-h-[46dvh] pr-1"></div>
       </div>
 
       <!-- COLUNA DIREITA: TEMPO, TAMANHO E INÍCIO -->
@@ -238,12 +253,13 @@
           <div id="therapistPanel" class="p-3 rounded-2xl bg-slate-950/90 border border-emerald-500/30 space-y-2.5 max-h-[34dvh] overflow-y-auto">
             <div class="flex items-center justify-between gap-2">
               <strong class="text-[11px] font-black uppercase tracking-wider text-emerald-300">Painel do terapeuta</strong>
-              <span id="therapistPanelHint" class="text-[10px] text-slate-400">Onda 1 MMSS</span>
+              <span id="therapistPanelHint" class="text-[10px] text-slate-400">Aventura + Onda 1 MMSS</span>
             </div>
             <div class="grid grid-cols-2 gap-2">
               <label class="text-[10px] font-bold text-slate-400">Apresentação
                 <select id="cfgPresentation" class="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white">
-                  <option value="kids">Kids</option>
+                  <option value="universal">Aventura universal / família</option>
+                  <option value="kids">TheraKids / infantil</option>
                   <option value="arcade">Arcade / adolescente-adulto</option>
                 </select>
               </label>
@@ -269,6 +285,10 @@
                 </select>
               </label>
             </div>
+            <label class="flex items-center justify-between gap-2 rounded-xl bg-slate-900 border border-slate-800 px-2.5 py-2 text-[10px] font-bold text-slate-300">
+              <span>Modo leve <span class="block font-semibold text-slate-500">menos efeitos, prioridade para a câmera</span></span>
+              <input id="cfgLightweight" type="checkbox" class="w-4 h-4 accent-emerald-400" />
+            </label>
             <div id="loadConfigFields" class="hidden space-y-2 border-t border-slate-800 pt-2">
               <p class="text-[10px] leading-snug text-amber-200">A câmera não mede força: a carga é sua prescrição e o jogo organiza repetições e tempos.</p>
               <div class="grid grid-cols-2 gap-2">
@@ -438,6 +458,7 @@
         <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 mt-2">Pontuação da Sessão</div>
         <div id="scoreHeroValue" class="text-6xl sm:text-7xl font-black text-white leading-none mt-2">0</div>
         <div id="scoreHeroMessage" class="text-base sm:text-xl font-black text-emerald-300 mt-2">Você fez 0 pontos!</div>
+        <div id="scoreHeroStars" class="hidden text-3xl sm:text-4xl mt-2" aria-label="Estrelas da Arena"></div>
         <p class="text-xs text-slate-300 mt-1.5">Cada alvo acertado vale 1 ponto. Parabéns! ⭐</p>
       </div>
 

@@ -474,6 +474,14 @@
   });
 
   function bindFocusCardsEvents() {
+    document.querySelectorAll('.adventure-world[data-focus]').forEach(card => {
+      card.addEventListener('click', () => {
+        if (card.disabled) return;
+        Model.state.focusMode = card.dataset.focus;
+        View.renderSetupScreen(Model);
+        bindFocusCardsEvents();
+      });
+    });
     document.querySelectorAll('.focus-card').forEach(card => {
       card.addEventListener('click', () => {
         Model.state.focusMode = card.dataset.focus;
@@ -493,7 +501,9 @@
       const n = parseFloat(val(id));
       return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
     };
-    cfg.presentation = val('cfgPresentation') === 'arcade' ? 'arcade' : 'kids';
+    cfg.presentation = ['universal', 'kids', 'arcade'].includes(val('cfgPresentation')) ? val('cfgPresentation') : 'universal';
+    const lightweightEl = document.getElementById('cfgLightweight');
+    cfg.lightweight = !!(lightweightEl && lightweightEl.checked);
     cfg.position = val('cfgPosition') === 'standing' ? 'standing' : 'seated';
     cfg.side = ['right', 'left', 'bilateral', 'alternating'].includes(val('cfgSide')) ? val('cfgSide') : 'alternating';
     cfg.difficulty = ['easy', 'normal', 'hard'].includes(val('cfgDifficulty')) ? val('cfgDifficulty') : 'normal';
@@ -509,7 +519,7 @@
   }
 
   [
-    'cfgPresentation', 'cfgPosition', 'cfgSide', 'cfgDifficulty',
+    'cfgPresentation', 'cfgLightweight', 'cfgPosition', 'cfgSide', 'cfgDifficulty',
     'cfgLoadType', 'cfgLoadValue', 'cfgSets', 'cfgReps',
     'cfgUpSec', 'cfgHoldSec', 'cfgDownSec', 'cfgRestSec'
   ].forEach(id => {
@@ -1364,6 +1374,12 @@
         if (ev.type === 'score' || ev.type === 'complete') {
           View.playTone(st.audioEnabled, [620, 880], 'sine', 0.05, 0.12);
           if (ev.type === 'complete') scheduleFinishAfterWaveComplete();
+        } else if (ev.type === 'arena_rebound') {
+          View.playTone(st.audioEnabled, [330, 494], 'triangle', 0.045, 0.10);
+        } else if (ev.type === 'arena_missed') {
+          View.playTone(st.audioEnabled, [392, 330], 'sine', 0.06, 0.10);
+        } else if (ev.type === 'phase' && ev.phase === 'arena_phase_clear') {
+          View.playTone(st.audioEnabled, [523, 659, 784], 'triangle', 0.07, 0.16);
         } else if (ev.type === 'gentle') {
           View.playTone(st.audioEnabled, [300, 260], 'sine', 0.07, 0.10);
         } else if (ev.type === 'phase' && st.focusMode === 'statue') {
