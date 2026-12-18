@@ -62,11 +62,11 @@ function setup(config = {}) {
   Model.state.segmentMode = 'full_body';
   Model.state.focusMode = 'arena_balls';
   Model.state.mirror = true;
-  Model.state.adventure = { arenaStars: 0, arenaPhaseIndex: 0, arenaCompleted: false };
+  Model.state.adventure = { arenaStars: 0, arenaPhaseIndex: 0, arenaMapIndex: 0, arenaCycle: 1, arenaMapsCompleted: 0, arenaCompleted: false };
   Model.updateDrawRect(W, H, W, H);
   Object.assign(Model.state.therapistConfig, {
     presentation: 'universal', lightweight: false, side: 'right', position: 'seated',
-    difficulty: 'normal', loadType: 'sem carga', loadValue: '', sets: 1, reps: 1,
+    difficulty: 'normal', arenaProgression: 'constant', loadType: 'sem carga', loadValue: '', sets: 1, reps: 1,
     upSec: 1, holdSec: 1, downSec: 1, restSec: 1
   }, config);
   Model.resetSessionState();
@@ -87,7 +87,7 @@ function putHandOnBall(lm, side, ball) {
   const rawY = H - (H * 0.90 - ball.y) / 0.68;
   setArm(lm, side, side === 'right' ? [650, 360] : [350, 360], [rawX, rawY]);
 }
-function forceBlockHit(lm, now) {
+function forceBlockHit(lm, now, keepGolden = false) {
   const g = Model.state.wave1;
   let ball = g.arenaBalls[0];
   if (!ball) {
@@ -97,15 +97,18 @@ function forceBlockHit(lm, now) {
   }
   ball.state = 'outgoing';
   ball.z = 0.05;
+  if (!keepGolden) ball.golden = false;
+  g.arenaStreak = 0;
   ball.targetBlock = g.arenaBlocks.find(block => block.active);
   ball.fromX = ball.x;
   ball.fromY = ball.y;
   return Model.updateWave1Game(lm, W, H, now);
 }
 
-// Mapa: Arena jogável, demais mundos honestamente em breve.
+// Mapa: cinco ambientes da mesma Arena, todos por meta de pontos.
 ok(Model.ADVENTURE_WORLDS.length === 5, 'mapa tem 5 mundos');
-ok(Model.ADVENTURE_WORLDS[0].playable && Model.ADVENTURE_WORLDS.slice(1).every(w => !w.playable), 'só Arena está jogável nesta etapa');
+ok(Model.ADVENTURE_WORLDS.every(w => w.playable && w.goal === 10), 'cinco mapas jogáveis com meta de 10 pontos');
+ok(Model.ARENA_MAP_GOAL === 10, 'meta padrão por mapa é 10 pontos');
 ok(Model.SESSION_CONFIGS.full_body.focusOptions[0].value === 'arena_balls' && Model.SESSION_CONFIGS.full_body.focusOptions[0].adventure, 'Arena aparece como aventura de corpo todo');
 ok(!Model.SESSION_CONFIGS.upper_body.focusOptions.some(o => o.value === 'arena_balls'), 'Arena saiu da seleção MMSS');
 ok(Model.SESSION_CONFIGS.full_body.focusOptions.some(o => o.value === 'lateral_dodge'), 'deslocamento lateral antigo continua preservado em standby');
@@ -140,13 +143,13 @@ function assertBlocksClear(message) {
   ok(blocks.every(b => b.y >= H * 0.24 && b.w <= 74 && b.h <= 42), `${message}: blocos distantes e menores que o boneco, sem parede grande no topo`);
   ok(blocks.every(b => b.y < H * 0.62), `${message}: parede de blocos fica atrás do boneco, não sobre ele`);
 }
-assertBlocksClear('fase 1.1');
+assertBlocksClear('mapa 1');
 
 // Universal é a base; TheraKids é camada infantil; arcade é adolescente/adulto.
 lm = setup();
 Model.startWave1Game(W, H, 0);
-ok(Model.state.wave1.arenaPhaseIndex === 0 && Model.state.wave1.arenaBalls.length === 1, 'Arena começa na fase 1.1 com uma bola');
-ok(Model.state.wave1.prompt.includes('Fase 1.1') && Model.state.wave1.prompt.includes('Rebata'), 'missão universal clara');
+ok(Model.state.wave1.arenaMapIndex === 0 && Model.state.wave1.arenaBalls.length === 1, 'Arena começa no mapa 1 com uma bola');
+ok(Model.state.wave1.prompt.includes('Mapa 1') && Model.state.wave1.prompt.includes('Pontos 0/10') && Model.state.wave1.prompt.includes('Constante') && Model.state.wave1.prompt.includes('Rebata'), 'missão universal mostra mapa, pontos e modo Constante');
 ok(!Model.state.wave1.prompt.includes('bolinha'), 'universal não usa linguagem infantilizada');
 lm = setup({ presentation: 'kids' });
 Model.startWave1Game(W, H, 0);
@@ -169,11 +172,11 @@ setArm(lm, 'left', [350, 360], [380, 470]);
 const reboundEvents = Model.updateWave1Game(lm, W, H, 100);
 ok(ball.state === 'outgoing' && reboundEvents.some(e => e.type === 'arena_rebound'), 'mão certa rebate a bola');
 let now = 100;
-for (let i = 0; i < 30 && Model.state.wave1.arenaPhaseHits === 0; i++) {
+for (let i = 0; i < 30 && Model.state.wave1.arenaMapPoints === 0; i++) {
   now += 50;
   Model.updateWave1Game(lm, W, H, now);
 }
-ok(Model.state.wave1.arenaPhaseHits === 1 && Model.state.score >= 1, 'bola acerta alvo, pontua e volta ao jogo');
+ok(Model.state.wave1.arenaMapPoints === 1 && Model.state.score >= 1, 'bola acerta alvo, pontua e volta ao jogo');
 ok(Model.state.wave1.arenaFragments.length > 0, 'alvo quebra em fragmentos no modo normal');
 
 // Bola que passa: feedback gentil, sequência zera, ponto não cai.
@@ -224,49 +227,90 @@ for (let i = 0; i < 20 && ball.state === 'passing'; i++) {
 }
 ok(ball.state === 'waiting' || ball.state === 'incoming', 'depois de passar, a próxima bola já vem');
 
-// Progressão 1.1 -> 1.2 -> 1.3 -> celebração -> completa, com estrelas.
-lm = setup({ side: 'right', difficulty: 'normal' });
+// Progressão por pontuação: 10 pontos trocam de mapa; Constante não
+// acelera nem adiciona bolas; depois do quinto volta ao primeiro.
+lm = setup({ side: 'right', difficulty: 'normal', arenaProgression: 'constant' });
 Model.startWave1Game(W, H, 0);
 now = 0;
-function completeCurrentPhase() {
+function completeCurrentMap() {
   const g = Model.state.wave1;
-  const goal = [4, 5, 6, 8][g.arenaPhaseIndex];
-  while (g.arenaPhaseHits < goal) {
+  let guard = 0;
+  while (g.phase === 'playing' && g.arenaMapPoints < g.arenaMapGoal && guard < 30) {
     now += 50;
     forceBlockHit(lm, now);
+    guard += 1;
   }
 }
-completeCurrentPhase();
-ok(Model.state.wave1.phase === 'phase_clear' && Model.state.wave1.arenaStars === 1, 'completar 1.1 dá 1 estrela');
-now = Model.state.wave1.phaseEndsAt + 1;
-Model.updateWave1Game(lm, W, H, now);
-ok(Model.state.wave1.arenaPhaseIndex === 1 && Model.state.wave1.arenaBlocks.length === 5, 'avança para 1.2 alvos cruzados');
-assertBlocksClear('fase 1.2');
-// Na 1.2, rebote da mão direita escolhe alvo do lado oposto da tela.
-ball = Model.state.wave1.arenaBalls[0];
-ball.state = 'incoming'; ball.z = 0.9; ball.x = 700; ball.y = 300; ball.interceptX = 700; ball.interceptY = 300; ball.r = 44; ball.requiredSide = 'right';
-putHandOnBall(lm, 'right', ball);
-now += 50;
-Model.updateWave1Game(lm, W, H, now);
-ok(ball.targetBlock && ball.targetBlock.x < W / 2, '1.2 manda a bola para alvo cruzado');
-completeCurrentPhase();
-ok(Model.state.wave1.arenaStars === 2, 'completar 1.2 dá 2 estrelas');
-now = Model.state.wave1.phaseEndsAt + 1;
-Model.updateWave1Game(lm, W, H, now);
-ok(Model.state.wave1.arenaPhaseIndex === 2, 'avança para 1.3 chuva controlada');
-for (let i = 0; i < 50 && Model.state.wave1.arenaBalls.length < 3; i++) {
-  now += 50;
+function enterNextMap() {
+  now = Model.state.wave1.phaseEndsAt + 1;
   Model.updateWave1Game(lm, W, H, now);
 }
-ok(Model.state.wave1.arenaBalls.length >= 2 && Model.state.wave1.arenaBalls.length <= 3, '1.3 mantém no máximo 3 bolas');
-completeCurrentPhase();
-now = Model.state.wave1.phaseEndsAt + 1;
+const constantStart = Model.getArenaProgress();
+ok(constantStart.points === 0 && constantStart.goal === 10 && constantStart.progressionLabel === 'Constante', 'Constante começa em 0/10 no mapa 1');
+completeCurrentMap();
+ok(Model.state.wave1.phase === 'phase_clear' && Model.state.wave1.arenaMapIndex === 1 && Model.state.wave1.arenaStars === 1, '10 pontos celebram e apontam para o mapa 2');
+ok(Model.state.score === 10, 'pontuação total soma os 10 pontos do mapa');
+enterNextMap();
+let progress = Model.getArenaProgress();
+ok(progress.mapName === 'Tanque Azul' && progress.points === 0 && Model.state.wave1.arenaBlocks.length === 10, 'mapa 2 entra com ambiente novo e parede renovada');
+assertBlocksClear('mapa 2');
+ok(progress.speedMultiplier === constantStart.speedMultiplier && progress.maxBalls === constantStart.maxBalls && progress.spawnMs === constantStart.spawnMs,
+  'Constante mantém velocidade, bolas e ritmo entre mapas');
+for (let map = 2; map <= 5; map++) {
+  completeCurrentMap();
+  enterNextMap();
+  progress = Model.getArenaProgress();
+  if (map < 5) {
+    ok(progress.mapNumber === map + 1 && progress.speedMultiplier === constantStart.speedMultiplier,
+      `Constante segue igual ao entrar no mapa ${map + 1}`);
+  }
+}
+ok(progress.mapNumber === 1 && progress.cycle === 2 && progress.mapsCompleted === 5, 'depois do quinto mapa volta ao primeiro na volta 2');
+ok(Model.state.score === 50 && Model.state.wave1.phase === 'playing', 'volta mantém pontuação total e não encerra o jogo');
+ok(Model.state.adventure.arenaCycle === 2 && storageWrites === 0, 'progresso de mapas fica só na memória, sem localStorage');
+
+// Sobra de bônus não se perde: 9 pontos + alvo com bônus fecha o mapa e
+// o ponto excedente já entra no próximo.
+lm = setup({ side: 'right', difficulty: 'normal', arenaProgression: 'constant' });
+Model.startWave1Game(W, H, 0);
+now = 0;
+for (let i = 0; i < 9; i++) { now += 50; forceBlockHit(lm, now); }
+ball = Model.state.wave1.arenaBalls[0];
+ball.golden = true;
+Model.state.wave1.arenaStreak = 2;
+now += 50;
+ball.state = 'outgoing'; ball.z = 0.05;
+ball.targetBlock = Model.state.wave1.arenaBlocks.find(block => block.active);
 Model.updateWave1Game(lm, W, H, now);
-ok(Model.state.wave1.arenaPhaseIndex === 3 && Model.state.wave1.arenaBlocks.length === 8, 'avança para celebração com parede de blocos no fundo');
-assertBlocksClear('celebração');
-completeCurrentPhase();
-ok(Model.state.wave1.phase === 'complete' && Model.state.wave1.arenaStars === 3, 'celebração completa a Arena com 3 estrelas');
-ok(Model.state.adventure.arenaStars === 3 && storageWrites === 0, 'progresso fica só na memória, sem localStorage');
+ok(Model.state.wave1.phase === 'phase_clear' && Model.state.wave1.arenaPendingCarryPoints > 0, 'bônus que passa da meta vira sobra para o próximo mapa');
+enterNextMap();
+ok(Model.getArenaProgress().points === Model.state.wave1.arenaMapPoints && Model.getArenaProgress().points > 0, 'sobra de pontos entra no mapa seguinte');
+
+// Parede se renova se os blocos acabarem antes da meta.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+Model.state.wave1.arenaBlocks.forEach((block, idx) => { block.active = idx === 0; });
+forceBlockHit(lm, 50);
+ok(Model.state.wave1.arenaBlocks.filter(block => block.active).length === 10 && Model.state.wave1.arenaWallRenewals >= 1,
+  'parede de blocos se renova para alcançar a meta');
+
+// Crescente: sobe suave e previsível a cada mapa, com teto seguro.
+lm = setup({ side: 'right', difficulty: 'normal', arenaProgression: 'crescente' });
+Model.startWave1Game(W, H, 0);
+now = 0;
+const crescenteStart = Model.getArenaProgress();
+ok(crescenteStart.progressionLabel === 'Crescente' && crescenteStart.crescenteLevel === 0, 'Crescente começa no nível base');
+completeCurrentMap(); enterNextMap();
+progress = Model.getArenaProgress();
+ok(progress.crescenteLevel === 1 && Math.abs(progress.speedMultiplier - 1.05) < 0.001 && progress.spawnMs < crescenteStart.spawnMs,
+  'Crescente acelera 5% e reduz respiro no mapa 2');
+completeCurrentMap(); enterNextMap();
+progress = Model.getArenaProgress();
+ok(progress.crescenteLevel === 2 && Math.abs(progress.speedMultiplier - 1.10) < 0.001 && progress.maxBalls === crescenteStart.maxBalls + 1,
+  'Crescente adiciona uma bola a cada dois mapas');
+Model.state.wave1.arenaMapsCompleted = 20;
+progress = Model.getArenaProgress();
+ok(progress.speedMultiplier <= 1.35 && progress.maxBalls <= 4, 'Crescente respeita teto seguro de velocidade e bolas');
 
 // Alternado indica a mão da vez; bilateral aceita qualquer mão.
 lm = setup({ side: 'alternating' });
@@ -348,7 +392,7 @@ function secondBallAt(difficulty, untilMs) {
   for (let t = 16; t <= untilMs; t += 16) Model.updateWave1Game(localLm, W, H, t);
   return Model.state.wave1.arenaBalls.length;
 }
-ok(secondBallAt('normal', 1100) === 2, 'normal: segunda bola entra escalonada na fase 1.1');
+ok(secondBallAt('normal', 1100) === 2, 'normal: segunda bola entra escalonada no mapa 1');
 ok(secondBallAt('easy', 1100) === 1 && secondBallAt('easy', 1500) === 2, 'fácil: segunda bola entra com mais respiro');
 ok(secondBallAt('hard', 850) === 2, 'difícil: segunda bola entra mais cedo');
 
@@ -360,7 +404,7 @@ ball.state = 'incoming'; ball.z = 0.9; ball.x = 700; ball.y = 300; ball.intercep
 putHandOnBall(lm, 'right', ball);
 Model.updateWave1Game(lm, W, H, 16);
 let returnMs = 0;
-while (Model.state.wave1.arenaPhaseHits === 0 && returnMs < 3000) {
+while (Model.state.wave1.arenaMapPoints === 0 && returnMs < 3000) {
   returnMs += 16;
   Model.updateWave1Game(lm, W, H, 16 + returnMs);
 }
@@ -383,12 +427,12 @@ ok(ball.state === 'waiting' && ball.readyAt - passNow <= 180, 'depois de passar,
 Model.updateWave1Game(lm, W, H, ball.readyAt + 1);
 ok(ball.state === 'incoming', 'bola de reposição volta a se aproximar logo após o erro');
 
-// Transição de fase curta e celebrativa.
+// Transição de mapa curta e celebrativa.
 lm = setup({ side: 'right', difficulty: 'normal' });
 Model.startWave1Game(W, H, 0);
 now = 0;
-completeCurrentPhase();
-ok(Model.state.wave1.phaseEndsAt - now <= 950, 'transição entre fases não passa de 950ms no normal');
+completeCurrentMap();
+ok(Model.state.wave1.phaseEndsAt - now <= 950, 'transição entre mapas não passa de 950ms no normal');
 
 // Bola dourada ocasional dá bônus sem mudar a regra da mão.
 lm = setup({ side: 'right', difficulty: 'normal' });
@@ -396,14 +440,14 @@ Model.startWave1Game(W, H, 0);
 ball = Model.state.wave1.arenaBalls[0];
 ball.golden = true;
 const scoreBeforeGolden = Model.state.score;
-forceBlockHit(lm, 50);
-ok(Model.state.score >= scoreBeforeGolden + 2, 'bola dourada vale ponto do alvo + bônus');
+forceBlockHit(lm, 50, true);
+ok(Model.state.score >= scoreBeforeGolden + 2 && Model.state.wave1.arenaMapPoints >= 2, 'bola dourada vale ponto do alvo + bônus');
 ok(Model.state.floatingTexts.some(item => item.text.includes('dourada')), 'bônus da bola dourada é comunicado na tela');
 
 
 // Mapa, cenário, boneco e fluxo sem travas.
-ok(Model.ADVENTURE_MAP.worlds.length === 5 && Model.ADVENTURE_MAP.arenaPhases.length === 4, 'mapa tem trilha de 5 mundos e 4 nós da Arena');
-ok(Model.ADVENTURE_MAP.arenaPhases.map(p => p.id).join(',') === '1.1,1.2,1.3,celebracao', 'mapa mostra fases 1.1, 1.2, 1.3 e celebração');
+ok(Model.ADVENTURE_MAP.worlds.length === 5, 'mapa tem trilha de 5 mundos');
+ok(Model.ADVENTURE_WORLDS.map(w => w.environment).join(',') === 'arena,tank,river,trail,orbital', 'mapas mudam ambiente na sequência combinada');
 lm = setup({ position: 'standing' });
 const avatar = Model.getArenaAvatar(lm, W, H);
 ok(avatar.backView && avatar.scale < 0.7 && avatar.box.w < W * 0.6, 'boneco é pseudo-3D de costas em escala menor');
@@ -419,16 +463,47 @@ const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf
 const controllerJs = fs.readFileSync(path.join(__dirname, '..', 'controller.js'), 'utf8');
 const viewJs = fs.readFileSync(path.join(__dirname, '..', 'view.js'), 'utf8');
 const modelJs = fs.readFileSync(path.join(__dirname, '..', 'model.js'), 'utf8');
-ok(indexHtml.includes('Mapa da aventura') && indexHtml.includes('1. Arena') && indexHtml.includes('Celebração'), 'tela inicial mostra mapa com trilha, mundos e fases');
-ok(viewJs.includes('Mapa da aventura') && viewJs.includes('adventure-world') && viewJs.includes('phaseCoords.map(phaseNode)'), 'setup mostra mapa de verdade com mundos e fases');
-ok(viewJs.includes('drawArenaMapOverlay') && viewJs.includes('VOCÊ ESTÁ AQUI'), 'fim de fase mostra mapa de progressão');
+ok(indexHtml.includes('Arena por pontuação') && indexHtml.includes('10 pontos') && indexHtml.includes('cfgArenaProgression'), 'setup mostra regra por pontos e controle Constante/Crescente');
+ok(viewJs.includes('Mapa da aventura') && viewJs.includes('adventure-world') && viewJs.includes('10 pontos por mapa • sem tempo'), 'setup mostra mapa de verdade com meta por pontos');
+ok(viewJs.includes('drawArenaMapOverlay') && viewJs.includes('VOCÊ ESTÁ AQUI') && viewJs.includes('Próximo mapa:'), 'troca de mapa mostra mapa de progressão coerente');
 ok(viewJs.includes('Corredor fechado com profundidade') && viewJs.includes('Parede final onde mora a parede de blocos'), 'cenário é corredor com parede de blocos no fundo');
 ok(viewJs.includes('drawArenaAvatar') && viewJs.includes('Cabeça de costas') && viewJs.includes('drawArenaCameraPip'), 'jogador vira boneco de costas e câmera real fica em PiP discreto');
 ok(viewJs.includes('options.blocks !== false') && viewJs.includes('drawArenaGame(st, w, h, { balls: false'), 'blocos ficam atrás do boneco e bolas passam na frente');
 ok(!modelJs.includes('arena_paused_out_of_frame') && !modelJs.includes('arena_paused_no_hands'), 'modelo não pausa mais a Arena por enquadramento ou mãos');
 ok(controllerJs.includes('elapsed >= 700') && controllerJs.includes('jogo não') && !controllerJs.includes('arena_paused_out_of_frame'), 'entrada da Arena é orientação rápida, sem barreira');
-ok(viewJs.includes('arenaScenarioCache') && viewJs.includes('Fluidez primeiro'), 'cenário é reaproveitado como imagem pronta para não pesar no navegador');
+ok(viewJs.includes('arenaScenarioCache') && viewJs.includes('Fluidez primeiro') && viewJs.includes('arenaEnvironment(st)'), 'cenário cacheado por ambiente/tamanho/qualidade');
+ok(controllerJs.includes("st.focusMode !== 'arena_balls'") && controllerJs.includes('Arena NÃO roda por tempo'), 'timer não encerra a Arena; segue nos outros jogos');
+ok(viewJs.includes('Pontos do mapa') && viewJs.includes('arenaMapPoints'), 'HUD da Arena mostra pontos do mapa, sem contagem regressiva');
+ok(indexHtml.includes('Constante — só muda o ambiente') && indexHtml.includes('Crescente — acelera a cada mapa'), 'painel usa os nomes Constante e Crescente');
+ok(viewJs.includes('arenaPipCache') && viewJs.includes('pipIntervalMs'), 'PiP da câmera atualiza em ritmo reduzido');
+ok(controllerJs.includes('recordFrameTime'), 'qualidade adaptativa mede tempo de quadro');
 ok(viewJs.includes('aviso pequeno na lateral') || viewJs.includes('Aviso pequeno na lateral'), 'aviso de enquadramento fica lateral e pequeno');
+
+// Qualidade adaptativa: carga simulada reduz efeitos/PiP/resolução sem
+// mudar regra, velocidade ou boneco.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+let qualityNow = 10000;
+for (let i = 0; i < 90; i++) {
+  qualityNow += 50;
+  Model.recordFrameTime(42, qualityNow);
+}
+ok(Model.state.adaptiveQuality.level >= 2, 'quadros lentos sobem a qualidade adaptativa para leve automática');
+ok(Model.state.adaptiveQuality.effectsScale <= 0.25 && Model.state.adaptiveQuality.pipIntervalMs >= 250,
+  'sob carga, efeitos e PiP são reduzidos primeiro');
+ok(Model.state.adaptiveQuality.canvasMaxWidth <= 1024, 'sob carga, teto de resolução do canvas cai para a próxima calibração');
+const progressUnderLoad = Model.getArenaProgress();
+ok(progressUnderLoad.speedMultiplier === 1 && progressUnderLoad.maxBalls === 2,
+  'qualidade adaptativa não muda velocidade nem número de bolas no Constante');
+for (let i = 0; i < 100; i++) {
+  qualityNow += 50;
+  Model.recordFrameTime(48, qualityNow);
+}
+ok(Model.state.adaptiveQuality.level === 3 && Model.state.adaptiveQuality.effectsScale === 0,
+  'carga persistente chega à qualidade mínima automática');
+forceBlockHit(lm, qualityNow + 50);
+ok(Model.state.wave1.arenaFragments.length === 0, 'qualidade mínima automática corta fragmentos sem cortar o ponto');
+ok(Model.state.wave1.arenaMapPoints === 1, 'ponto continua contando sob qualidade adaptativa');
 
 // Regressão do congelamento relatado por Ueslei em 18/12/2026:
 // drawArenaHandFeedback usava `options` inexistente. Na transição
@@ -517,10 +592,21 @@ ok(viewJs.includes('aviso pequeno na lateral') || viewJs.includes('Aviso pequeno
   // Mapa de fim de fase e Arena completa também renderizam em ciclos.
   ViewModel.state.wave1.phase = 'phase_clear';
   ViewModel.state.wave1.arenaMapVisible = true;
-  renderCycles('mapa entre fases', 'playing', fullLm, true, video, 8);
-  ViewModel.state.wave1.phase = 'complete';
+  renderCycles('mapa entre ambientes', 'playing', fullLm, true, video, 8);
+  ViewModel.state.wave1.arenaMapIndex = 4;
+  ViewModel.state.wave1.arenaCycle = 2;
   ViewModel.state.wave1.arenaStars = 3;
-  renderCycles('mapa Arena completa', 'playing', fullLm, true, video, 8);
+  renderCycles('mapa orbital volta 2', 'playing', fullLm, true, video, 8);
+  for (let mapIndex = 0; mapIndex < 5; mapIndex++) {
+    ViewModel.state.wave1.phase = 'playing';
+    ViewModel.state.wave1.arenaMapVisible = false;
+    ViewModel.state.wave1.arenaMapIndex = mapIndex;
+    renderCycles(`ambiente mapa ${mapIndex + 1}`, 'playing', fullLm, true, video, 6);
+  }
+  ViewModel.state.adaptiveQuality.level = 3;
+  ViewModel.state.adaptiveQuality.effectsScale = 0;
+  ViewModel.state.adaptiveQuality.pipIntervalMs = 500;
+  renderCycles('gameplay qualidade mínima automática', 'playing', fullLm, true, video, 12);
 
   // Cenário cacheado: segundo quadro reaproveita e continua vivo.
   ViewModel.state.wave1.phase = 'playing';

@@ -11,6 +11,14 @@ window.TheraView = (function () {
   }
   let audioCtx = null;
   let arenaScenarioCache = { key: '', canvas: null };
+  let arenaPipCache = { canvas: null, lastAt: 0, w: 0, h: 0, mirror: null };
+  function arenaLightweight(st) {
+    return !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle ||
+      (st.adaptiveQuality && st.adaptiveQuality.level >= 2);
+  }
+  function arenaAdaptiveLevel(st) {
+    return st.adaptiveQuality ? st.adaptiveQuality.level || 0 : 0;
+  }
 
   // Navegadores antigos podem não ter roundRect. Sem esta reserva, o
   // primeiro desenho do corredor lançava erro e congelava a calibração.
@@ -121,6 +129,11 @@ window.TheraView = (function () {
     const hintEl = document.getElementById('setupFocusHint');
     if (hintEl) hintEl.textContent = cfg.focusHint || '';
 
+    const isArenaSetup = model.state.segmentMode === 'full_body' && model.state.focusMode === 'arena_balls';
+    const durationBlock = document.getElementById('durationBlock');
+    if (durationBlock) durationBlock.classList.toggle('hidden', isArenaSetup);
+    const scoreRule = document.getElementById('arenaScoreRule');
+    if (scoreRule) scoreRule.classList.toggle('hidden', !isArenaSetup);
     const sizeBlock = document.getElementById('targetSizeBlock');
     if (sizeBlock) {
       sizeBlock.classList.toggle('hidden', cfg.showTargetSize === false);
@@ -133,9 +146,10 @@ window.TheraView = (function () {
       } else {
         // Mapa de verdade: paisagem, trilha serpenteando, mundos como nós
         // e as fases da Arena como paradas da trilha. Só a Arena joga;
-        // os demais mundos ficam honestamente "Em breve".
+        // todos os ambientes entram na sequência por pontuação.
         const stars = model.state.adventure ? model.state.adventure.arenaStars || 0 : 0;
-        const phaseIndex = model.state.adventure ? model.state.adventure.arenaPhaseIndex || 0 : 0;
+        const currentMapIndex = model.state.adventure ? model.state.adventure.arenaMapIndex || 0 : 0;
+        const cycle = model.state.adventure ? model.state.adventure.arenaCycle || 1 : 1;
         const presentation = model.state.therapistConfig && model.state.therapistConfig.presentation;
         const sky = presentation === 'kids'
           ? 'linear-gradient(180deg,#7dd3fc 0%,#bae6fd 42%,#86efac 43%,#22c55e 100%)'
@@ -143,34 +157,25 @@ window.TheraView = (function () {
             ? 'linear-gradient(180deg,#020617 0%,#082f49 45%,#14532d 46%,#052e16 100%)'
             : 'linear-gradient(180deg,#38bdf8 0%,#bae6fd 42%,#4ade80 43%,#15803d 100%)');
         const coords = (model.ADVENTURE_MAP && model.ADVENTURE_MAP.worlds) || [];
-        const phaseCoords = (model.ADVENTURE_MAP && model.ADVENTURE_MAP.arenaPhases) || [];
-        const worldNode = world => {
+        const worldNode = (world, idx) => {
           const c = coords.find(item => item.id === world.id) || { x: 0.5, y: 0.5 };
-          const active = world.playable && model.state.focusMode === world.id;
+          const active = idx === currentMapIndex;
           const nodeCls = active
             ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_0_5px_rgba(250,204,21,0.28)]'
-            : (world.playable ? 'border-white bg-cyan-500 text-white' : 'border-slate-300/70 bg-slate-800/85 text-slate-300');
-          return `<button type="button" ${world.playable ? `data-focus="${world.id}"` : 'disabled'}
-            class="adventure-world absolute -translate-x-1/2 -translate-y-1/2 text-center ${world.playable ? 'cursor-pointer' : 'cursor-not-allowed opacity-80'}"
-            style="left:${c.x * 100}%;top:${c.y * 100}%;width:19%;min-width:64px" aria-label="${world.number}. ${world.name}${world.playable ? '' : ' — em breve'}">
+            : 'border-white bg-cyan-500 text-white';
+          return `<button type="button" data-focus="arena_balls"
+            class="adventure-world absolute -translate-x-1/2 -translate-y-1/2 text-center cursor-pointer"
+            style="left:${c.x * 100}%;top:${c.y * 100}%;width:19%;min-width:64px" aria-label="Mapa ${world.number}. ${world.name} — meta de 10 pontos">
             <span class="mx-auto flex h-11 w-11 sm:h-14 sm:w-14 items-center justify-center rounded-full border-[3px] text-xl sm:text-2xl ${nodeCls}">${world.icon}</span>
             <span class="mt-1 block rounded-lg bg-slate-950/78 px-1 py-0.5 text-[9px] sm:text-[10px] font-black leading-tight text-white">${world.number}. ${world.name}</span>
-            <span class="block text-[8px] font-black uppercase tracking-wide ${world.playable ? 'text-amber-200' : 'text-slate-200'}">${world.playable ? '▶ Jogar' : 'Em breve'}</span>
+            <span class="block text-[8px] font-black uppercase tracking-wide text-amber-200">${active ? '▶ Você está aqui' : '10 pontos'}</span>
           </button>`;
-        };
-        const phaseNode = (phase, idx) => {
-          const done = idx < phaseIndex || (model.state.adventure && model.state.adventure.arenaCompleted);
-          const current = idx === phaseIndex && !(model.state.adventure && model.state.adventure.arenaCompleted);
-          return `<div class="absolute -translate-x-1/2 -translate-y-1/2 text-center" style="left:${phase.x * 100}%;top:${phase.y * 100}%;width:17%;min-width:52px">
-            <span class="mx-auto flex h-7 w-7 items-center justify-center rounded-full border-2 text-[10px] font-black ${done ? 'border-emerald-200 bg-emerald-500 text-white' : (current ? 'border-amber-200 bg-amber-400 text-slate-950' : 'border-white/80 bg-slate-900/85 text-white')}">${done ? '✓' : phase.id}</span>
-            <span class="mt-0.5 block text-[8px] font-black leading-tight text-white drop-shadow">${phase.name}</span>
-          </div>`;
         };
         mapEl.innerHTML = `
           <div class="relative overflow-hidden rounded-3xl border-2 border-cyan-300/50 shadow-xl" style="height:218px;background:${sky}">
             <div class="absolute left-3 top-2.5 z-10 rounded-2xl bg-slate-950/78 px-3 py-1.5">
               <strong class="block text-[11px] font-black uppercase tracking-wider text-cyan-200">Mapa da aventura</strong>
-              <span class="block text-[10px] font-bold text-white">Mundo 1 • Arena das Bolas</span>
+              <span class="block text-[10px] font-bold text-white">10 pontos por mapa • sem tempo${cycle > 1 ? ` • Volta ${cycle}` : ''}</span>
             </div>
             <div class="absolute right-3 top-2.5 z-10 rounded-full bg-slate-950/78 px-3 py-1.5 text-sm font-black text-amber-300" aria-label="Estrelas da Arena">${'★'.repeat(stars)}${'☆'.repeat(Math.max(0, 3 - stars))}</div>
             <div class="absolute rounded-full bg-white/85" style="left:6%;top:12%;width:74px;height:22px"></div>
@@ -180,10 +185,8 @@ window.TheraView = (function () {
             <svg class="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
               <path d="M7 82 C12 72, 14 68, 16 62 C22 48, 28 42, 34 34 C40 44, 46 50, 52 58 C58 46, 64 38, 70 30 C76 38, 82 45, 88 52" fill="none" stroke="rgba(255,255,255,0.92)" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0.1 4.2"/>
               <path d="M7 82 C12 72, 14 68, 16 62 C22 48, 28 42, 34 34 C40 44, 46 50, 52 58 C58 46, 64 38, 70 30 C76 38, 82 45, 88 52" fill="none" stroke="rgba(120,53,15,0.55)" stroke-width="1.1" stroke-linecap="round" stroke-dasharray="0.1 4.2"/>
-              <path d="M7 82 C13 86, 19 76, 25 82 C28 80, 31 78, 34 76" fill="none" stroke="rgba(254,240,138,0.95)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.1 3.4"/>
             </svg>
             ${model.ADVENTURE_WORLDS.map(worldNode).join('')}
-            ${phaseCoords.map(phaseNode).join('')}
           </div>`;
       }
     }
@@ -230,6 +233,9 @@ window.TheraView = (function () {
       setVal('cfgPosition', cfgT.position || 'seated');
       setVal('cfgSide', cfgT.side || 'alternating');
       setVal('cfgDifficulty', cfgT.difficulty || 'normal');
+      setVal('cfgArenaProgression', cfgT.arenaProgression || 'constant');
+      const progressionField = document.getElementById('arenaProgressionField');
+      if (progressionField) progressionField.classList.toggle('hidden', !isArena);
       setVal('cfgLoadType', cfgT.loadType || 'halter');
       setVal('cfgLoadValue', cfgT.loadValue || '');
       setVal('cfgSets', cfgT.sets ?? 2);
@@ -248,7 +254,7 @@ window.TheraView = (function () {
       const hint = document.getElementById('therapistPanelHint');
       if (hint) {
         hint.textContent = model.state.focusMode === 'arena_balls'
-          ? 'Arena corpo todo • universal/TheraKids/arcade'
+          ? 'Arena por pontos • Constante/Crescente'
           : (model.state.focusMode === 'forearm_rotation'
             ? 'B4 assistido pelo terapeuta'
             : 'Onda 1 MMSS');
@@ -404,10 +410,27 @@ window.TheraView = (function () {
   }
 
   function updateSessionHud(state) {
-    document.getElementById('hudTimer').textContent = formatTime(state.remainingSec);
+    const isArena = state.focusMode === 'arena_balls';
+    const timerLabel = document.getElementById('hudTimerLabel');
+    const scoreLabel = document.getElementById('hudScoreLabel');
+    if (isArena) {
+      const g = state.wave1 || {};
+      const points = g.arenaMapPoints || 0;
+      const goal = g.arenaMapGoal || 10;
+      if (timerLabel) timerLabel.textContent = 'Pontos do mapa';
+      if (scoreLabel) scoreLabel.textContent = 'Total';
+      document.getElementById('hudTimer').textContent = `${points}/${goal}`;
+    } else {
+      if (timerLabel) timerLabel.textContent = 'Tempo';
+      if (scoreLabel) scoreLabel.textContent = 'Acertos';
+      document.getElementById('hudTimer').textContent = formatTime(state.remainingSec);
+    }
     document.getElementById('hudScore').textContent = state.score;
     document.getElementById('hudFps').textContent = state.currentFps;
-    document.getElementById('hudEcoBadge').classList.toggle('hidden', !state.ecoThrottle);
+    const ecoBadge = document.getElementById('hudEcoBadge');
+    const adaptiveLevel = arenaAdaptiveLevel(state);
+    ecoBadge.classList.toggle('hidden', !(state.ecoThrottle || adaptiveLevel > 0));
+    ecoBadge.textContent = adaptiveLevel > 0 ? `FLUÍDO ${adaptiveLevel}` : 'ECO';
 
     const recBadge = document.getElementById('hudRecBadge');
     if (recBadge) {
@@ -486,7 +509,11 @@ window.TheraView = (function () {
     const h = rect.height || window.innerHeight;
     const oldW = canvasEl.width || w;
     const oldH = canvasEl.height || h;
-    const scale = w > 1280 ? (1280 / w) : 1;
+    // Teto de resolução adaptativo. Durante a gravação o tamanho não
+    // muda (proteção do vídeo); o novo teto vale na próxima calibração.
+    const maxCanvasWidth = model.state && model.state.adaptiveQuality && model.state.adaptiveQuality.canvasMaxWidth
+      ? model.state.adaptiveQuality.canvasMaxWidth : 1280;
+    const scale = w > maxCanvasWidth ? (maxCanvasWidth / w) : 1;
     canvasEl.width = Math.max(480, Math.floor(w * scale));
     canvasEl.height = Math.max(270, Math.floor(h * scale));
     model.state.perf.canvasRenderRes = `${canvasEl.width}×${canvasEl.height}`;
@@ -540,7 +567,7 @@ window.TheraView = (function () {
     if (!ctx || !landmarks) return;
     const st = model.state;
     const isArena = st.focusMode === 'arena_balls';
-    const lightweight = !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle;
+    const lightweight = arenaLightweight(st);
     const conns = [
       [11, 12], [11, 23], [12, 24], [23, 24],
       [11, 13], [13, 15], [12, 14], [14, 16],
@@ -625,11 +652,11 @@ window.TheraView = (function () {
     if (isArena) drawArenaHandFeedback(model, landmarks);
   }
 
-  function drawArenaHandFeedback(model, landmarks) {
+  function drawArenaHandFeedback(model, landmarks, avatarOverride) {
     const st = model.state;
     const g = st.wave1;
     if (!ctx || !g) return;
-    const lightweight = !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle;
+    const lightweight = arenaLightweight(st);
     const nowMs = performance.now();
     const required = new Set();
     (g.arenaBalls || []).forEach(ball => {
@@ -637,7 +664,7 @@ window.TheraView = (function () {
       if (ball.requiredSide) required.add(ball.requiredSide);
       else { required.add('right'); required.add('left'); }
     });
-    const avatar = model.getArenaAvatar(landmarks, canvasEl.width, canvasEl.height);
+    const avatar = avatarOverride || model.getArenaAvatar(landmarks, canvasEl.width, canvasEl.height);
     const hands = {
       right: { point: avatar.points.rightHand, label: 'DIR.', color: '#22c55e' },
       left: { point: avatar.points.leftHand, label: 'ESQ.', color: '#0ea5e9' }
@@ -1009,7 +1036,10 @@ window.TheraView = (function () {
     // avaliativo e comparativo, e todos os pacientes têm TCLE assinado.
     // O código da sessão entra apenas como complemento.
     const patient = (state.patientName && state.patientName.trim()) ? state.patientName.trim() : 'Paciente';
-    const stampText = `TheraPlay • ${patient} • Sessão ${state.sessionCode || ''} • Tempo: ${formatTime(state.remainingSec)} • Acertos: ${state.score}`;
+    const arenaStamp = state.focusMode === 'arena_balls' && state.wave1
+      ? `Mapa ${(state.wave1.arenaMapIndex || 0) + 1} • Pontos ${state.wave1.arenaMapPoints || 0}/${state.wave1.arenaMapGoal || 10} • Total: ${state.score}`
+      : `Tempo: ${formatTime(state.remainingSec)} • Acertos: ${state.score}`;
+    const stampText = `TheraPlay • ${patient} • Sessão ${state.sessionCode || ''} • ${arenaStamp}`;
 
     ctx.save();
     ctx.font = '700 11px system-ui, sans-serif';
@@ -1146,35 +1176,74 @@ window.TheraView = (function () {
     ctx.restore();
   }
 
+  function arenaEnvironment(st) {
+    const worlds = ['arena', 'tank', 'river', 'trail', 'orbital'];
+    const idx = st.wave1 && typeof st.wave1.arenaMapIndex === 'number'
+      ? st.wave1.arenaMapIndex
+      : (st.adventure && typeof st.adventure.arenaMapIndex === 'number' ? st.adventure.arenaMapIndex : 0);
+    return worlds[((idx % worlds.length) + worlds.length) % worlds.length];
+  }
   function arenaPalette(st) {
     const presentation = st.therapistConfig && st.therapistConfig.presentation;
+    const environment = arenaEnvironment(st);
+    const environments = {
+      arena: {
+        sky: '#38bdf8', ceiling: '#0284c7', wall: '#e0f2fe', wallDark: '#0284c7',
+        side: '#bae6fd', sideDark: '#0369a1', floor: '#16a34a', floorDark: '#14532d',
+        line: '#ffffff', accent: '#f97316', block: '#0284c7', blockAlt: '#f97316',
+        ball: '#f97316', sign: '🏐 ARENA DAS BOLAS'
+      },
+      tank: {
+        sky: '#67e8f9', ceiling: '#155e75', wall: '#cffafe', wallDark: '#0891b2',
+        side: '#a5f3fc', sideDark: '#0e7490', floor: '#0e7490', floorDark: '#164e63',
+        line: '#ecfeff', accent: '#facc15', block: '#06b6d4', blockAlt: '#2563eb',
+        ball: '#facc15', sign: '🫧 TANQUE AZUL'
+      },
+      river: {
+        sky: '#7dd3fc', ceiling: '#166534', wall: '#dcfce7', wallDark: '#15803d',
+        side: '#bbf7d0', sideDark: '#166534', floor: '#0284c7', floorDark: '#075985',
+        line: '#fef9c3', accent: '#f59e0b', block: '#16a34a', blockAlt: '#0ea5e9',
+        ball: '#f59e0b', sign: '🛶 RIO VIVO'
+      },
+      trail: {
+        sky: '#a7f3d0', ceiling: '#14532d', wall: '#fef3c7', wallDark: '#92400e',
+        side: '#86efac', sideDark: '#166534', floor: '#65a30d', floorDark: '#365314',
+        line: '#fef9c3', accent: '#ea580c', block: '#65a30d', blockAlt: '#b45309',
+        ball: '#ea580c', sign: '🌲 TRILHA DO REFLEXO'
+      },
+      orbital: {
+        sky: '#312e81', ceiling: '#020617', wall: '#e0e7ff', wallDark: '#4338ca',
+        side: '#1e1b4b', sideDark: '#6d28d9', floor: '#312e81', floorDark: '#020617',
+        line: '#c4b5fd', accent: '#22d3ee', block: '#7c3aed', blockAlt: '#0891b2',
+        ball: '#22d3ee', sign: '🌌 ESTAÇÃO ORBITAL'
+      }
+    };
+    const base = { ...(environments[environment] || environments.arena), environment };
     if (presentation === 'kids') {
       return {
-        sky: '#7dd3fc', ceiling: '#38bdf8', wall: '#fef3c7', wallDark: '#f59e0b',
-        side: '#fde68a', sideDark: '#fb923c', floor: '#22c55e', floorDark: '#15803d',
-        line: '#ffffff', accent: '#ec4899', block: '#f97316', blockAlt: '#06b6d4',
-        ball: '#facc15', jersey: '#ec4899', jerseyDark: '#be185d', skin: '#fbbf24'
+        ...base,
+        jersey: '#ec4899', jerseyDark: '#be185d', skin: '#fbbf24',
+        accent: environment === 'orbital' ? '#f472b6' : base.accent
       };
     }
     if (presentation === 'arcade') {
       return {
-        sky: '#020617', ceiling: '#082f49', wall: '#0f172a', wallDark: '#164e63',
-        side: '#111827', sideDark: '#0e7490', floor: '#082f49', floorDark: '#020617',
-        line: '#22d3ee', accent: '#a3e635', block: '#0891b2', blockAlt: '#65a30d',
-        ball: '#a3e635', jersey: '#164e63', jerseyDark: '#082f49', skin: '#fbbf24'
+        ...base,
+        sky: environment === 'orbital' ? '#020617' : base.ceiling,
+        ceiling: '#020617',
+        wall: '#0f172a',
+        side: '#111827',
+        floorDark: '#020617',
+        line: '#22d3ee',
+        jersey: '#164e63', jerseyDark: '#082f49', skin: '#fbbf24'
       };
     }
-    return {
-      sky: '#38bdf8', ceiling: '#0284c7', wall: '#e0f2fe', wallDark: '#0284c7',
-      side: '#bae6fd', sideDark: '#0369a1', floor: '#16a34a', floorDark: '#14532d',
-      line: '#ffffff', accent: '#f97316', block: '#0284c7', blockAlt: '#f97316',
-      ball: '#f97316', jersey: '#0284c7', jerseyDark: '#075985', skin: '#fbbf24'
-    };
+    return { ...base, jersey: '#0284c7', jerseyDark: '#075985', skin: '#fbbf24' };
   }
 
   function drawArenaScenarioScene(st, w, h) {
     const palette = arenaPalette(st);
-    const lightweight = !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle;
+    const lightweight = arenaLightweight(st);
     const wall = { x: w * 0.285, y: h * 0.205, w: w * 0.43, h: h * 0.43 };
     const floorY = h * 0.90;
     ctx.save();
@@ -1247,7 +1316,7 @@ window.TheraView = (function () {
     ctx.font = `900 ${Math.max(12, Math.min(17, w * 0.016))}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('🏐 ARENA DAS BOLAS', w / 2, wall.y + 25);
+    ctx.fillText(palette.sign || '🏐 ARENA DAS BOLAS', w / 2, wall.y + 25);
 
     // Chão: linhas de fuga e faixas até o boneco.
     ctx.strokeStyle = palette.line;
@@ -1274,6 +1343,46 @@ window.TheraView = (function () {
         ctx.beginPath(); ctx.arc(w * 0.965 - i * w * 0.014, h * 0.16 + ((i + 1) % 2) * 8, Math.max(3, w * 0.004), 0, Math.PI * 2); ctx.fill();
       }
     }
+    // Decoração leve de cada ambiente, só nas bordas e dentro do cache:
+    // muda a cara do mapa sem custar nada por quadro nem cobrir o centro.
+    const decorCount = lightweight ? 6 : 14;
+    ctx.globalAlpha = lightweight ? 0.45 : 0.72;
+    if (palette.environment === 'tank') {
+      ctx.strokeStyle = '#ecfeff'; ctx.lineWidth = 2;
+      for (let i = 0; i < decorCount; i++) {
+        const bx = (i % 2 ? w * 0.94 : w * 0.06) + ((i * 37) % 41) - 20;
+        const by = h * 0.18 + ((i * 53) % Math.max(40, h * 0.52));
+        ctx.beginPath(); ctx.arc(bx, by, 4 + (i % 4) * 2.5, 0, Math.PI * 2); ctx.stroke();
+      }
+    } else if (palette.environment === 'river') {
+      ctx.strokeStyle = '#fef9c3'; ctx.lineWidth = 3;
+      for (let i = 0; i < decorCount; i++) {
+        const y = h * 0.72 + (i % 4) * h * 0.055;
+        const x = (i % 2 ? w * 0.78 : w * 0.04) + (i * 29) % Math.max(30, w * 0.14);
+        ctx.beginPath(); ctx.arc(x, y, w * 0.035, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+      }
+    } else if (palette.environment === 'trail') {
+      for (let i = 0; i < decorCount; i++) {
+        const tx = i % 2 ? w * (0.90 + (i % 3) * 0.025) : w * (0.035 + (i % 3) * 0.025);
+        const ty = h * (0.30 + (i % 5) * 0.11);
+        const size = Math.max(12, w * 0.018) * (1 + (i % 3) * 0.25);
+        ctx.fillStyle = '#166534';
+        ctx.beginPath(); ctx.moveTo(tx, ty - size); ctx.lineTo(tx - size * 0.55, ty + size * 0.55); ctx.lineTo(tx + size * 0.55, ty + size * 0.55); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#92400e'; ctx.fillRect(tx - 2, ty + size * 0.55, 4, size * 0.35);
+      }
+    } else if (palette.environment === 'orbital') {
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < decorCount * 2; i++) {
+        const sx = ((i * 97) % 100) / 100 * w;
+        const sy = ((i * 61) % 55) / 100 * h;
+        if (sx > wall.x - 20 && sx < wall.x + wall.w + 20 && sy > wall.y - 10) continue;
+        ctx.beginPath(); ctx.arc(sx, sy, i % 5 === 0 ? 2.6 : 1.5, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath(); ctx.arc(w * 0.90, h * 0.16, Math.max(18, w * 0.028), 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#c4b5fd'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.ellipse(w * 0.90, h * 0.16, Math.max(30, w * 0.045), Math.max(8, h * 0.018), -0.35, 0, Math.PI * 2); ctx.stroke();
+    }
     ctx.globalAlpha = 1;
     ctx.restore();
   }
@@ -1283,8 +1392,8 @@ window.TheraView = (function () {
     // como imagem pronta. A cada quadro só boneco, bolas e HUD se movem;
     // nada de motor 3D pesado nem biblioteca nova nesta etapa.
     const presentation = st.therapistConfig && st.therapistConfig.presentation;
-    const lightweight = !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle;
-    const key = `${w}x${h}:${presentation || 'universal'}:${lightweight ? 'leve' : 'normal'}`;
+    const lightweight = arenaLightweight(st);
+    const key = `${w}x${h}:${presentation || 'universal'}:${arenaEnvironment(st)}:${lightweight ? 'leve' : 'normal'}:q${arenaAdaptiveLevel(st)}`;
     if (arenaScenarioCache.key !== key || !arenaScenarioCache.canvas) {
       const cacheCanvas = document.createElement('canvas');
       cacheCanvas.width = w;
@@ -1332,7 +1441,7 @@ window.TheraView = (function () {
   function drawArenaAvatar(model, landmarks, w, h) {
     const st = model.state;
     const palette = arenaPalette(st);
-    const lightweight = !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle;
+    const lightweight = arenaLightweight(st);
     const avatar = model.getArenaAvatar(landmarks, w, h);
     const pts = avatar.points;
     const unit = Math.max(18, Math.min(w, h) * 0.052);
@@ -1443,7 +1552,7 @@ window.TheraView = (function () {
       ctx.fillRect(pts.head.x - headR * 0.88, pts.head.y - headR * 0.34, headR * 1.76, Math.max(5, headR * 0.28));
     }
     ctx.restore();
-    drawArenaHandFeedback(model, landmarks);
+    drawArenaHandFeedback(model, landmarks, avatar);
     return avatar;
   }
 
@@ -1453,15 +1562,38 @@ window.TheraView = (function () {
     const pipH = pipW * 9 / 16;
     const x = 12;
     const y = 76;
+    const nowMs = performance.now();
+    const interval = st.adaptiveQuality && st.adaptiveQuality.pipIntervalMs
+      ? st.adaptiveQuality.pipIntervalMs : 100;
+    // PiP é só referência do terapeuta: atualiza a imagem em ritmo menor
+    // (10x/s no normal, menos sob carga) e reaproveita a última pronta.
+    const needsRefresh = !arenaPipCache.canvas ||
+      arenaPipCache.w !== Math.round(pipW) || arenaPipCache.h !== Math.round(pipH) ||
+      arenaPipCache.mirror !== !!st.mirror || nowMs - arenaPipCache.lastAt >= interval;
+    if (needsRefresh) {
+      if (!arenaPipCache.canvas) arenaPipCache.canvas = document.createElement('canvas');
+      arenaPipCache.canvas.width = Math.round(pipW);
+      arenaPipCache.canvas.height = Math.round(pipH);
+      const pipCtx = arenaPipCache.canvas.getContext('2d');
+      if (pipCtx) {
+        pipCtx.save();
+        if (st.mirror) {
+          pipCtx.translate(pipW, 0);
+          pipCtx.scale(-1, 1);
+          pipCtx.drawImage(videoEl, 0, 0, pipW, pipH);
+        } else {
+          pipCtx.drawImage(videoEl, 0, 0, pipW, pipH);
+        }
+        pipCtx.restore();
+        arenaPipCache.lastAt = nowMs;
+        arenaPipCache.w = Math.round(pipW);
+        arenaPipCache.h = Math.round(pipH);
+        arenaPipCache.mirror = !!st.mirror;
+      }
+    }
     ctx.save();
     ctx.beginPath(); ctx.roundRect(x, y, pipW, pipH, 12); ctx.clip();
-    if (st.mirror) {
-      ctx.translate(x + pipW, y);
-      ctx.scale(-1, 1);
-      ctx.drawImage(videoEl, 0, 0, pipW, pipH);
-    } else {
-      ctx.drawImage(videoEl, x, y, pipW, pipH);
-    }
+    if (arenaPipCache.canvas) ctx.drawImage(arenaPipCache.canvas, x, y, pipW, pipH);
     ctx.restore();
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,0.82)';
@@ -1479,7 +1611,7 @@ window.TheraView = (function () {
   function drawArenaMapOverlay(model, w, h) {
     const st = model.state;
     const g = st.wave1;
-    if (!g || (!g.arenaMapVisible && g.phase !== 'phase_clear' && g.phase !== 'complete')) return;
+    if (!g || (!g.arenaMapVisible && g.phase !== 'phase_clear')) return;
     const palette = arenaPalette(st);
     const boxW = Math.min(w * 0.72, 720);
     const boxH = Math.min(h * 0.52, 330);
@@ -1498,13 +1630,15 @@ window.TheraView = (function () {
     ctx.lineWidth = 4;
     ctx.beginPath(); ctx.roundRect(x, y, boxW, boxH, 28); ctx.fill(); ctx.stroke();
     ctx.fillStyle = 'rgba(15,23,42,0.88)';
-    ctx.beginPath(); ctx.roundRect(x + 18, y + 14, 230, 46, 14); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(x + 18, y + 14, 300, 46, 14); ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.font = '900 15px system-ui, sans-serif';
     ctx.fillText('MAPA DA AVENTURA', x + 32, y + 30);
     ctx.font = '800 12px system-ui, sans-serif';
-    ctx.fillText(g.phase === 'complete' ? 'Arena completa!' : 'Próxima fase a caminho...', x + 32, y + 48);
+    const nextWorld = (model.ADVENTURE_WORLDS || [])[g.arenaMapIndex || 0];
+    const modeLabel = g.arenaProgressionMode === 'crescente' ? 'Crescente' : 'Constante';
+    ctx.fillText(`Próximo mapa: ${nextWorld ? nextWorld.name : ''} • ${modeLabel}${(g.arenaCycle || 1) > 1 ? ` • Volta ${g.arenaCycle}` : ''}`, x + 32, y + 48);
     const stars = g.arenaStars || 0;
     ctx.textAlign = 'right';
     ctx.font = '900 24px system-ui, sans-serif';
@@ -1524,37 +1658,24 @@ window.TheraView = (function () {
     });
     ctx.stroke();
     ctx.setLineDash([]);
-    (model.ADVENTURE_WORLDS || []).forEach(world => {
+    (model.ADVENTURE_WORLDS || []).forEach((world, idx) => {
       const c = coords.find(item => item.id === world.id) || { x: 0.5, y: 0.5 };
       const px = x + c.x * boxW;
       const py = y + c.y * boxH;
-      ctx.beginPath(); ctx.arc(px, py, world.playable ? 30 : 24, 0, Math.PI * 2);
-      ctx.fillStyle = world.playable ? '#facc15' : 'rgba(15,23,42,0.88)';
+      const current = idx === (g.arenaMapIndex || 0);
+      ctx.beginPath(); ctx.arc(px, py, current ? 32 : 26, 0, Math.PI * 2);
+      ctx.fillStyle = current ? '#facc15' : 'rgba(15,23,42,0.88)';
       ctx.fill();
       ctx.lineWidth = 4; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-      ctx.font = `${world.playable ? 28 : 22}px system-ui, sans-serif`;
+      ctx.font = `${current ? 29 : 23}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillText(world.icon, px, py + 1);
       ctx.font = '900 11px system-ui, sans-serif';
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(`${world.number}. ${world.name}`, px, py + 44);
+      ctx.fillText(`${world.number}. ${world.name}`, px, py + 46);
       ctx.font = '900 9px system-ui, sans-serif';
-      ctx.fillStyle = world.playable ? '#fef08a' : '#e2e8f0';
-      ctx.fillText(world.playable ? 'VOCÊ ESTÁ AQUI' : 'EM BREVE', px, py + 58);
-    });
-    const phases = (model.ADVENTURE_MAP && model.ADVENTURE_MAP.arenaPhases) || [];
-    phases.forEach((phase, idx) => {
-      const px = x + phase.x * boxW;
-      const py = y + phase.y * boxH;
-      const done = idx < (g.arenaPhaseIndex || 0) || g.phase === 'complete';
-      const current = idx === (g.arenaPhaseIndex || 0) && g.phase !== 'complete';
-      ctx.beginPath(); ctx.arc(px, py, 15, 0, Math.PI * 2);
-      ctx.fillStyle = done ? '#22c55e' : (current ? '#facc15' : 'rgba(15,23,42,0.88)');
-      ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-      ctx.fillStyle = current ? '#0f172a' : '#ffffff';
-      ctx.font = '900 10px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(done ? '✓' : phase.id, px, py + 1);
+      ctx.fillStyle = current ? '#fef08a' : '#e2e8f0';
+      ctx.fillText(current ? 'VOCÊ ESTÁ AQUI' : '10 PONTOS', px, py + 60);
     });
     ctx.restore();
   }
@@ -1563,7 +1684,7 @@ window.TheraView = (function () {
     const g = st.wave1;
     if (!g) return;
     const palette = arenaPalette(st);
-    const lightweight = !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle;
+    const lightweight = arenaLightweight(st);
 
     const nowMs = performance.now();
     if (options.blocks !== false) (g.arenaBlocks || []).forEach(block => {
@@ -1657,10 +1778,10 @@ window.TheraView = (function () {
     });
 
     if (options.banner === false) return;
-    const phaseNames = ['1.1 Primeiro saque', '1.2 Alvos cruzados', '1.3 Chuva controlada', 'Celebração'];
-    const goals = [4, 5, 6, 8];
-    const idx = Math.max(0, Math.min(3, g.arenaPhaseIndex || 0));
-    const bannerW = Math.min(w - 32, 540);
+    const mapNames = ['Arena das Bolas', 'Tanque Azul', 'Rio Vivo', 'Trilha do Reflexo', 'Estação Orbital'];
+    const mapIcons = ['🏐', '🫧', '🛶', '🌲', '🌌'];
+    const idx = ((g.arenaMapIndex || 0) % 5 + 5) % 5;
+    const bannerW = Math.min(w - 32, 680);
     const bannerX = (w - bannerW) / 2;
     const bannerY = h - 52;
     ctx.save();
@@ -1669,11 +1790,12 @@ window.TheraView = (function () {
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.roundRect(bannerX, bannerY, bannerW, 38, 14); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.font = `900 ${Math.max(14, Math.min(20, w * 0.019))}px system-ui, sans-serif`;
+    ctx.font = `900 ${Math.max(13, Math.min(19, w * 0.018))}px system-ui, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const stars = '★'.repeat(g.arenaStars || 0) + '☆'.repeat(Math.max(0, 3 - (g.arenaStars || 0)));
+    const modeLabel = g.arenaProgressionMode === 'crescente' ? 'Crescente' : 'Constante';
+    const cycleText = (g.arenaCycle || 1) > 1 ? `  •  Volta ${g.arenaCycle}` : '';
     const streakText = (g.arenaStreak || 0) >= 2 ? `  •  Sequência x${g.arenaStreak}` : '';
-    ctx.fillText(`${phaseNames[idx]}  •  ${g.arenaPhaseHits || 0}/${goals[idx]} alvos  •  ${stars}${streakText}`, w / 2, bannerY + 19);
+    ctx.fillText(`${mapIcons[idx]} Mapa ${idx + 1} • ${mapNames[idx]}  •  Pontos ${g.arenaMapPoints || 0}/${g.arenaMapGoal || 10}  •  Total ${st.score || 0}  •  ${modeLabel}${cycleText}${streakText}`, w / 2, bannerY + 19);
     ctx.restore();
   }
 
@@ -1966,7 +2088,11 @@ window.TheraView = (function () {
       drawArenaWarnings(st, w, h);
     }
 
-    st.shockwaves = st.shockwaves.filter(sw => sw.alpha > 0.05);
+    let shockWrite = 0;
+    for (let i = 0; i < st.shockwaves.length; i++) {
+      if (st.shockwaves[i].alpha > 0.05) st.shockwaves[shockWrite++] = st.shockwaves[i];
+    }
+    st.shockwaves.length = shockWrite;
     st.shockwaves.forEach(sw => {
       sw.r += 4.5;
       sw.alpha *= 0.88;
@@ -1980,7 +2106,11 @@ window.TheraView = (function () {
       ctx.restore();
     });
 
-    st.particles = st.particles.filter(p => p.alpha > 0.05);
+    let particleWrite = 0;
+    for (let i = 0; i < st.particles.length; i++) {
+      if (st.particles[i].alpha > 0.05) st.particles[particleWrite++] = st.particles[i];
+    }
+    st.particles.length = particleWrite;
     st.particles.forEach(p => {
       p.x += p.vx;
       p.y += p.vy;
@@ -1993,7 +2123,11 @@ window.TheraView = (function () {
     });
     ctx.globalAlpha = 1;
 
-    st.floatingTexts = st.floatingTexts.filter(ft => ft.alpha > 0.05);
+    let textWrite = 0;
+    for (let i = 0; i < st.floatingTexts.length; i++) {
+      if (st.floatingTexts[i].alpha > 0.05) st.floatingTexts[textWrite++] = st.floatingTexts[i];
+    }
+    st.floatingTexts.length = textWrite;
     st.floatingTexts.forEach(ft => {
       ft.y -= 1.1;
       ft.alpha *= 0.95;
