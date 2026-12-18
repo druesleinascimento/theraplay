@@ -12,6 +12,63 @@ window.TheraView = (function () {
   let audioCtx = null;
   let arenaScenarioCache = { key: '', canvas: null };
 
+  // Navegadores antigos podem não ter roundRect. Sem esta reserva, o
+  // primeiro desenho do corredor lançava erro e congelava a calibração.
+  try {
+    const proto = window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype;
+    if (proto && typeof proto.roundRect !== 'function') {
+      proto.roundRect = function (x, y, w, h, r) {
+        const radius = Math.max(0, Math.min(r || 0, Math.abs(w) / 2, Math.abs(h) / 2));
+        this.moveTo(x + radius, y);
+        this.lineTo(x + w - radius, y);
+        this.quadraticCurveTo(x + w, y, x + w, y + radius);
+        this.lineTo(x + w, y + h - radius);
+        this.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        this.lineTo(x + radius, y + h);
+        this.quadraticCurveTo(x, y + h, x, y + h - radius);
+        this.lineTo(x, y + radius);
+        this.quadraticCurveTo(x, y, x + radius, y);
+        this.closePath();
+        return this;
+      };
+    }
+  } catch (e) {}
+
+  // Desenho opcional nunca pode matar o jogo. Se cenário, boneco, PiP,
+  // mapa ou efeito falhar num quadro, registramos o diagnóstico e o
+  // restante da cena continua; o loop agenda o próximo quadro.
+  function safeDraw(model, label, drawFn) {
+    try {
+      return drawFn();
+    } catch (err) {
+      const st = model && model.state;
+      if (st) {
+        st.renderErrorCount = (st.renderErrorCount || 0) + 1;
+        st.lastRenderError = `${label}: ${err && err.message ? err.message : err}`;
+      }
+      try { ctx.restore(); } catch (e) {}
+      return null;
+    }
+  }
+
+  function drawRenderDiagnostic(st, w, h) {
+    if (!st || !st.renderErrorCount) return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15,23,42,0.88)';
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.5;
+    const boxW = Math.min(330, w - 24);
+    ctx.beginPath(); ctx.roundRect(w - boxW - 12, h - 104, boxW, 42, 10); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 11px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`Recuperado de erro de desenho (${st.renderErrorCount}) — jogo continua`, w - boxW, h - 88);
+    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.fillText(String(st.lastRenderError || '').slice(0, 58), w - boxW, h - 72);
+    ctx.restore();
+  }
+
   (function initPwaManifest() {
     try {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="110" fill="#15803d"/><circle cx="256" cy="150" r="44" fill="#dcfce7"/><path d="M136 235 Q256 205 376 235" stroke="#4ade80" stroke-width="34" stroke-linecap="round" fill="none"/><path d="M256 215 L256 325 M256 325 L190 425 M256 325 L322 425" stroke="#ffffff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
@@ -575,7 +632,7 @@ window.TheraView = (function () {
     const lightweight = !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle;
     const nowMs = performance.now();
     const required = new Set();
-    if (options.balls !== false) (g.arenaBalls || []).forEach(ball => {
+    (g.arenaBalls || []).forEach(ball => {
       if (ball.state !== 'incoming' && ball.state !== 'waiting') return;
       if (ball.requiredSide) required.add(ball.requiredSide);
       else { required.add('right'); required.add('left'); }
@@ -1233,10 +1290,22 @@ window.TheraView = (function () {
       cacheCanvas.width = w;
       cacheCanvas.height = h;
       const mainCtx = ctx;
-      ctx = cacheCanvas.getContext('2d', { alpha: false }) || cacheCanvas.getContext('2d');
-      drawArenaScenarioScene(st, w, h);
-      ctx = mainCtx;
-      arenaScenarioCache = { key, canvas: cacheCanvas };
+      try {
+        ctx = cacheCanvas.getContext('2d', { alpha: false }) || cacheCanvas.getContext('2d');
+        if (!ctx) throw new Error('canvas do cenário indisponível');
+        drawArenaScenarioScene(st, w, h);
+        arenaScenarioCache = { key, canvas: cacheCanvas };
+      } catch (err) {
+        // Nunca deixar ctx apontando para o cache: isso fazia os quadros
+        // seguintes desenharem fora da tela e a calibração parecia morta.
+        arenaScenarioCache = { key: '', canvas: null };
+        ctx = mainCtx;
+        ctx.fillStyle = arenaPalette(st).sky;
+        ctx.fillRect(0, 0, w, h);
+        throw err;
+      } finally {
+        ctx = mainCtx;
+      }
     }
     ctx.drawImage(arenaScenarioCache.canvas, 0, 0);
   }
@@ -1758,7 +1827,7 @@ window.TheraView = (function () {
       // Arena é cena de jogo: corredor + boneco em escala menor. A câmera
       // real sai de cena e fica só numa janelinha discreta para o
       // terapeuta; a gravação do canvas mostra cenário + boneco + PiP.
-      drawArenaScenario(st, w, h);
+      safeDraw(model, 'cenário', () => drawArenaScenario(st, w, h));
     } else if (videoEl.readyState >= 2) {
       ctx.save();
       if (st.mirror) {
@@ -1789,26 +1858,28 @@ window.TheraView = (function () {
         ctx.restore();
 
         if (st.focusMode === 'arena_balls') {
-          drawArenaAvatar(model, personDetected ? landmarks : null, w, h);
-          drawArenaCameraPip(videoEl, st, w, h);
+          safeDraw(model, 'boneco calibração', () => drawArenaAvatar(model, personDetected ? landmarks : null, w, h));
+          safeDraw(model, 'PiP calibração', () => drawArenaCameraPip(videoEl, st, w, h));
         } else if (personDetected) {
-          drawBasicFullBodySkeleton(model, landmarks);
+          safeDraw(model, 'esqueleto calibração', () => drawBasicFullBodySkeleton(model, landmarks));
         }
+        safeDraw(model, 'diagnóstico', () => drawRenderDiagnostic(st, w, h));
         return;
       }
 
-      drawReferenceSilhouette(model, w, h);
-      if (personDetected) drawSkeleton(model, landmarks, true);
+      safeDraw(model, 'silhueta calibração', () => drawReferenceSilhouette(model, w, h));
+      if (personDetected) safeDraw(model, 'esqueleto calibração', () => drawSkeleton(model, landmarks, true));
+      safeDraw(model, 'diagnóstico', () => drawRenderDiagnostic(st, w, h));
       return;
     }
 
     if (st.segmentMode === 'full_body' && st.focusMode === 'arena_balls') {
-      drawArenaGame(st, w, h, { balls: false, banner: false });
-      drawArenaAvatar(model, personDetected ? landmarks : null, w, h);
-      drawArenaGame(st, w, h, { blocks: false });
-      drawArenaCameraPip(videoEl, st, w, h);
-      drawArenaWarnings(st, w, h);
-      drawArenaMapOverlay(model, w, h);
+      safeDraw(model, 'blocos', () => drawArenaGame(st, w, h, { balls: false, banner: false }));
+      safeDraw(model, 'boneco', () => drawArenaAvatar(model, personDetected ? landmarks : null, w, h));
+      safeDraw(model, 'bolas', () => drawArenaGame(st, w, h, { blocks: false }));
+      safeDraw(model, 'PiP', () => drawArenaCameraPip(videoEl, st, w, h));
+      safeDraw(model, 'avisos', () => drawArenaWarnings(st, w, h));
+      safeDraw(model, 'mapa', () => drawArenaMapOverlay(model, w, h));
     } else if (st.segmentMode === 'full_body') {
       drawRedHalfArenaOverlay(st.zoneChallenge, w, h, st.projectorMode);
 
@@ -1824,7 +1895,7 @@ window.TheraView = (function () {
       }
     } else {
       const t = st.target;
-      drawArenaScenario(st, w, h);
+      safeDraw(model, 'cenário', () => drawArenaScenario(st, w, h));
 
       if (personDetected) {
         const axisX = model.getBodyAxisX(landmarks, w);
@@ -1934,7 +2005,8 @@ window.TheraView = (function () {
     });
     ctx.globalAlpha = 1;
 
-    drawClinicalVideoWatermark(st, w, h);
+    safeDraw(model, 'marca d’água', () => drawClinicalVideoWatermark(st, w, h));
+    safeDraw(model, 'diagnóstico', () => drawRenderDiagnostic(st, w, h));
   }
 
   function renderReportScreen(reportData, recordedVideo) {

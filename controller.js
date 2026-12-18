@@ -27,6 +27,7 @@
   let timerInterval = null;
   let renderFrameId = null;
   let aiLoopTimer = null;
+  let arenaCalibrationWatchdog = null;
   let wakeLock = null;
 
   // A5 (auditoria): geração da sessão. Incrementada a cada parada/início;
@@ -850,6 +851,10 @@
       clearTimeout(aiLoopTimer);
       aiLoopTimer = null;
     }
+    if (arenaCalibrationWatchdog) {
+      clearTimeout(arenaCalibrationWatchdog);
+      arenaCalibrationWatchdog = null;
+    }
     stopCameraStreamSafe();
     releaseWakeLock();
     View.setArenaHudMode('none');
@@ -1099,6 +1104,12 @@
     const epoch = sessionEpoch;
     const st = Model.state;
     st.phase = 'calibrating';
+    // Estado da sessão anterior não pode contaminar a calibração nova.
+    // Era uma rota real de congelamento: wave1 antigo fazia o feedback
+    // das mãos rodar antes da gameplay e um erro ali matava o loop.
+    st.wave1 = null;
+    st.renderErrorCount = 0;
+    st.lastRenderError = '';
     st.smoothedLandmarks = null;
     st.calibStepIndex = 1;
     st.calibHoldStart = 0;
@@ -1139,6 +1150,23 @@
       renderLoop(epoch);
       aiLoop(epoch);
     });
+
+    // Saída automática da calibração da Arena: independente do desenho.
+    // Se um quadro falhar, a orientação de ~700ms não vira tela morta;
+    // em até 950ms o jogo entra mesmo sem rastreio perfeito.
+    if (arenaCalibrationWatchdog) clearTimeout(arenaCalibrationWatchdog);
+    if (st.segmentMode === 'full_body' && st.focusMode === 'arena_balls') {
+      arenaCalibrationWatchdog = setTimeout(() => {
+        if (epoch !== sessionEpoch || Model.state.phase !== 'calibrating') return;
+        try {
+          const dim = View.getCanvasDimensions();
+          Model.capturePosturalBaseline('Arena das Bolas — Corpo Todo', dim.w, dim.h);
+        } catch (e) {}
+        unlockAndStartGameplay();
+        if (renderFrameId) cancelAnimationFrame(renderFrameId);
+        renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
+      }, 950);
+    }
   }
 
   // =========================================================================
@@ -1146,6 +1174,11 @@
   // =========================================================================
   function unlockAndStartGameplay() {
     const st = Model.state;
+    if (st.phase === 'playing') return;
+    if (arenaCalibrationWatchdog) {
+      clearTimeout(arenaCalibrationWatchdog);
+      arenaCalibrationWatchdog = null;
+    }
     View.playTone(st.audioEnabled, [440, 659.25], 'sine', 0.09, 0.18);
 
     readTherapistConfigFromPanel();
@@ -1249,6 +1282,23 @@
   }
 
   function renderLoop(epoch) {
+    try {
+      renderLoopFrame(epoch);
+    } catch (err) {
+      // Um quadro ruim não pode matar calibração nem gameplay. Antes,
+      // qualquer exceção antes do requestAnimationFrame final deixava a
+      // tela congelada para sempre. Registramos para diagnóstico visível
+      // e agendamos o próximo quadro; a cena básica continua.
+      const st = Model.state;
+      st.renderErrorCount = (st.renderErrorCount || 0) + 1;
+      st.lastRenderError = `loop: ${err && err.message ? err.message : err}`;
+      if (epoch === sessionEpoch && (st.phase === 'calibrating' || st.phase === 'playing')) {
+        renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
+      }
+    }
+  }
+
+  function renderLoopFrame(epoch) {
     const st = Model.state;
     if (epoch !== undefined && epoch !== sessionEpoch) return;
     if (st.phase !== 'calibrating' && st.phase !== 'playing') return;
