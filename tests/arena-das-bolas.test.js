@@ -430,4 +430,118 @@ ok(controllerJs.includes('elapsed >= 700') && controllerJs.includes('jogo não')
 ok(viewJs.includes('arenaScenarioCache') && viewJs.includes('Fluidez primeiro'), 'cenário é reaproveitado como imagem pronta para não pesar no navegador');
 ok(viewJs.includes('aviso pequeno na lateral') || viewJs.includes('Aviso pequeno na lateral'), 'aviso de enquadramento fica lateral e pequeno');
 
+// Regressão do congelamento relatado por Ueslei em 18/12/2026:
+// drawArenaHandFeedback usava `options` inexistente. Na transição
+// calibração -> gameplay, o primeiro quadro lançava ReferenceError antes
+// de agendar o próximo e a tela morria. Aqui renderizamos quadros de
+// verdade (canvas falso) em calibração e gameplay, com/sem rastreio.
+{
+  let ellipseFailuresLeft = 0;
+  function fakeCtx() {
+    const gradient = { addColorStop() {} };
+    return new Proxy({
+      measureText: () => ({ width: 10 }),
+      createLinearGradient: () => gradient,
+      createRadialGradient: () => gradient,
+      ellipse: () => {
+        if (ellipseFailuresLeft > 0) {
+          ellipseFailuresLeft -= 1;
+          throw new Error('falha simulada de desenho');
+        }
+      }
+    }, {
+      get: (target, prop) => (prop in target ? target[prop] : () => {}),
+      set: (target, prop, value) => { target[prop] = value; return true; }
+    });
+  }
+  function fakeCanvas() {
+    return { width: W, height: H, style: {}, getContext: () => fakeCtx() };
+  }
+  const elements = { gameCanvas: fakeCanvas() };
+  const viewContext = {
+    console,
+    performance,
+    URL: { createObjectURL: () => 'blob:teste' },
+    Blob: class Blob {},
+    btoa: value => Buffer.from(value).toString('base64'),
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    document: {
+      getElementById: id => elements[id] || null,
+      createElement: tag => (tag === 'canvas'
+        ? fakeCanvas()
+        : { style: {}, classList: { add() {}, remove() {}, toggle() {} }, appendChild() {} }),
+      head: { appendChild() {} }
+    }
+  };
+  viewContext.window = viewContext;
+  viewContext.window.location = { href: 'http://local/' };
+  vm.createContext(viewContext);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'model.js'), 'utf8'), viewContext);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'view.js'), 'utf8'), viewContext);
+  const ViewModel = viewContext.window.TheraModel;
+  const View = viewContext.window.TheraView;
+  const video = { readyState: 4, videoWidth: 1280, videoHeight: 720 };
+  const noVideo = { readyState: 0, videoWidth: 0, videoHeight: 0 };
+
+  function renderCycles(label, phase, landmarksForFrame, detected, videoEl = video, cycles = 12) {
+    ViewModel.state.segmentMode = 'full_body';
+    ViewModel.state.focusMode = 'arena_balls';
+    ViewModel.state.mirror = true;
+    ViewModel.state.phase = phase;
+    ViewModel.updateDrawRect(W, H, W, H);
+    ViewModel.state.smoothedLandmarks = landmarksForFrame;
+    ViewModel.state.calibStatus.currentStepOk = detected;
+    for (let i = 0; i < cycles; i++) {
+      View.renderArenaFrame(ViewModel, videoEl, detected, null);
+    }
+    ok(true, `${label}: ${cycles} quadros renderizam sem congelar`);
+  }
+
+  const fullLm = baseLandmarks();
+  // Calibração com wave1 velho da sessão anterior: era rota de morte.
+  ViewModel.resetSessionState();
+  ViewModel.startWave1Game(W, H, 0);
+  renderCycles('calibração com estado anterior', 'calibrating', fullLm, true);
+  renderCycles('calibração sem rastreio', 'calibrating', null, false);
+  const partialLm = baseLandmarks();
+  partialLm.forEach((point, idx) => { if (idx > 16) point.visibility = 0.05; });
+  renderCycles('calibração com rastreio parcial', 'calibrating', partialLm, true);
+
+  // Gameplay: o quadro que morria com ReferenceError.
+  ViewModel.resetSessionState();
+  ViewModel.startWave1Game(W, H, 0);
+  renderCycles('gameplay corpo todo', 'playing', fullLm, true, video, 30);
+  renderCycles('gameplay sem rastreio', 'playing', null, false, noVideo, 12);
+  renderCycles('gameplay rastreio parcial sem PiP', 'playing', partialLm, true, noVideo, 12);
+
+  // Mapa de fim de fase e Arena completa também renderizam em ciclos.
+  ViewModel.state.wave1.phase = 'phase_clear';
+  ViewModel.state.wave1.arenaMapVisible = true;
+  renderCycles('mapa entre fases', 'playing', fullLm, true, video, 8);
+  ViewModel.state.wave1.phase = 'complete';
+  ViewModel.state.wave1.arenaStars = 3;
+  renderCycles('mapa Arena completa', 'playing', fullLm, true, video, 8);
+
+  // Cenário cacheado: segundo quadro reaproveita e continua vivo.
+  ViewModel.state.wave1.phase = 'playing';
+  ViewModel.state.wave1.arenaMapVisible = false;
+  renderCycles('cenário cacheado', 'playing', fullLm, true, video, 20);
+
+  // Falha opcional de desenho é registrada e não mata os quadros seguintes.
+  ViewModel.state.renderErrorCount = 0;
+  ellipseFailuresLeft = 3;
+  renderCycles('recuperação de erro de desenho', 'playing', fullLm, true, video, 10);
+  ok(ViewModel.state.renderErrorCount > 0 && ViewModel.state.lastRenderError.includes('boneco'),
+    'erro de desenho vira diagnóstico discreto e o jogo continua');
+
+  ok((viewJs.match(/if \(options\.balls !== false\) \(g\.arenaBalls/g) || []).length === 1,
+    'feedback das mãos não usa mais variável inexistente');
+  ok(controllerJs.includes('arenaCalibrationWatchdog') && controllerJs.includes('950'),
+    'calibração da Arena tem saída automática independente do desenho');
+  ok(controllerJs.includes('st.wave1 = null') && controllerJs.includes('renderLoopFrame'),
+    'calibração limpa estado anterior e loop se recupera de exceção');
+  ok(viewJs.includes('safeDraw') && viewJs.includes('Recuperado de erro de desenho'),
+    'desenho opcional isolado com diagnóstico visível');
+}
+
 console.log(`OK — ${checks} verificações da Arena das Bolas passaram.`);
