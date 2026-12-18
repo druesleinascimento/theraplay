@@ -38,6 +38,7 @@
   let renderFrameCount = 0;
   let lastPerfUpdate = performance.now();
   let lastWaveHudUpdate = 0;
+  let lastRenderFrameAt = 0;
   let waveCompleteFinishTimer = null;
 
   // =========================================================================
@@ -508,6 +509,7 @@
     cfg.position = val('cfgPosition') === 'standing' ? 'standing' : 'seated';
     cfg.side = ['right', 'left', 'bilateral', 'alternating'].includes(val('cfgSide')) ? val('cfgSide') : 'alternating';
     cfg.difficulty = ['easy', 'normal', 'hard'].includes(val('cfgDifficulty')) ? val('cfgDifficulty') : 'normal';
+    cfg.arenaProgression = val('cfgArenaProgression') === 'crescente' ? 'crescente' : 'constant';
     cfg.loadType = val('cfgLoadType') || 'sem carga';
     cfg.loadValue = String(val('cfgLoadValue') || '').replace(/[<>]/g, '').trim().slice(0, 24);
     cfg.sets = Math.round(num('cfgSets', 2, 1, 10));
@@ -520,7 +522,7 @@
   }
 
   [
-    'cfgPresentation', 'cfgLightweight', 'cfgPosition', 'cfgSide', 'cfgDifficulty',
+    'cfgPresentation', 'cfgLightweight', 'cfgPosition', 'cfgSide', 'cfgDifficulty', 'cfgArenaProgression',
     'cfgLoadType', 'cfgLoadValue', 'cfgSets', 'cfgReps',
     'cfgUpSec', 'cfgHoldSec', 'cfgDownSec', 'cfgRestSec'
   ].forEach(id => {
@@ -1196,16 +1198,22 @@
 
     renderFrameCount = 0;
     lastPerfUpdate = performance.now();
+    lastRenderFrameAt = 0;
 
     if (timerInterval) clearInterval(timerInterval);
-    timerInterval = setInterval(() => {
-      if (Model.state.phase !== 'playing') return;
-      Model.state.remainingSec -= 1;
-      View.updateSessionHud(Model.state);
-      if (Model.state.remainingSec <= 0) {
-        finishSession(false);
-      }
-    }, 1000);
+    timerInterval = null;
+    // Arena NÃO roda por tempo: a meta é pontuação por mapa e quem
+    // encerra é o terapeuta. O relógio continua só nos outros jogos.
+    if (st.focusMode !== 'arena_balls') {
+      timerInterval = setInterval(() => {
+        if (Model.state.phase !== 'playing' || Model.state.focusMode === 'arena_balls') return;
+        Model.state.remainingSec -= 1;
+        View.updateSessionHud(Model.state);
+        if (Model.state.remainingSec <= 0) {
+          finishSession(false);
+        }
+      }, 1000);
+    }
   }
 
   async function finishSession(stoppedEarly) {
@@ -1304,6 +1312,12 @@
     if (st.phase !== 'calibrating' && st.phase !== 'playing') return;
 
     const now = performance.now();
+    // Qualidade adaptativa por tempo de quadro: sob carga, o modelo
+    // simplifica efeitos/PiP/resolução futura sem tocar no rastreio.
+    if (lastRenderFrameAt && typeof Model.recordFrameTime === 'function') {
+      Model.recordFrameTime(now - lastRenderFrameAt, now);
+    }
+    lastRenderFrameAt = now;
     renderFrameCount += 1;
 
     if (now - lastPerfUpdate >= 1000) {
@@ -1453,7 +1467,7 @@
           View.playTone(st.audioEnabled, [330, 494], 'triangle', 0.045, 0.10);
         } else if (ev.type === 'arena_missed') {
           View.playTone(st.audioEnabled, [392, 330], 'sine', 0.06, 0.10);
-        } else if (ev.type === 'phase' && ev.phase === 'arena_phase_clear') {
+        } else if (ev.type === 'phase' && (ev.phase === 'arena_map_clear' || ev.phase === 'arena_phase_clear')) {
           View.playTone(st.audioEnabled, [523, 659, 784], 'triangle', 0.07, 0.16);
         } else if (ev.type === 'gentle') {
           View.playTone(st.audioEnabled, [300, 260], 'sine', 0.07, 0.10);
