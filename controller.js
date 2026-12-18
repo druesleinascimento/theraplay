@@ -1115,7 +1115,11 @@
       currentStepOk: false,
       allRequiredOk: false,
       hint: st.segmentMode === 'full_body'
-        ? 'Posicione o paciente mostrando cabeça, tronco e membros.'
+        ? (st.focusMode === 'arena_balls'
+          ? (st.therapistConfig && st.therapistConfig.position === 'standing'
+            ? 'Afaste até aparecer o corpo todo: cabeça, tronco, quadril, joelhos e pés.'
+            : 'Enquadre o corpo sentado: cabeça, tronco, quadril, mãos e joelhos.')
+          : 'Posicione o paciente mostrando cabeça, tronco e membros.')
         : Model.CALIB_STEPS[0].instruction
     };
     st.baseline.calibrated = false;
@@ -1290,7 +1294,7 @@
 
           if (heldMs >= 750) {
             const dim = View.getCanvasDimensions();
-            Model.capturePosturalBaseline('Rastreio Básico Corpo Inteiro (Cabeça, Tronco e Membros)', dim.w, dim.h);
+            Model.capturePosturalBaseline(st.focusMode === 'arena_balls' ? 'Arena das Bolas — Corpo Todo' : 'Rastreio Básico Corpo Inteiro (Cabeça, Tronco e Membros)', dim.w, dim.h);
             View.playTone(st.audioEnabled, [523.25, 659.25, 880], 'sine', 0.06, 0.14);
             unlockAndStartGameplay();
             renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
@@ -1346,9 +1350,12 @@
       return;
     }
 
-    // JOGO ATIVO: CORPO INTEIRO (METADE VERMELHA VS. ÁREA SEGURA)
     const dim = View.getCanvasDimensions();
-    if (st.segmentMode === 'full_body') {
+
+    // JOGO ATIVO: DESLOCAMENTO LATERAL ANTIGO (standby, sem reativar o
+    // ritmo rápido que lagou). A Arena também é corpo todo, mas segue pelo
+    // caminho das bolas/mãos abaixo, sem metade vermelha.
+    if (st.segmentMode === 'full_body' && st.focusMode !== 'arena_balls') {
       if (personDetected) {
         const zoneRes = Model.evaluateFullBodyZonePosition(landmarks, dim.w);
         if (zoneRes && zoneRes.status === 'zone_cleared') {
@@ -1361,8 +1368,8 @@
       return;
     }
 
-    // JOGO ATIVO: MEMBROS SUPERIORES
-    if (personDetected) {
+    // JOGO ATIVO: ARENA CORPO TODO OU MEMBROS SUPERIORES
+    if (personDetected && st.segmentMode === 'upper_body') {
       Model.evaluateLivePosturalCompensations(landmarks);
     }
 
@@ -1380,6 +1387,10 @@
           View.playTone(st.audioEnabled, [392, 330], 'sine', 0.06, 0.10);
         } else if (ev.type === 'phase' && ev.phase === 'arena_phase_clear') {
           View.playTone(st.audioEnabled, [523, 659, 784], 'triangle', 0.07, 0.16);
+        } else if (ev.type === 'phase' && ev.phase === 'arena_paused_out_of_frame') {
+          View.playTone(st.audioEnabled, [330, 262], 'sine', 0.07, 0.12);
+        } else if (ev.type === 'phase' && ev.phase === 'arena_back_in_frame') {
+          View.playTone(st.audioEnabled, [523, 659], 'triangle', 0.06, 0.12);
         } else if (ev.type === 'gentle') {
           View.playTone(st.audioEnabled, [300, 260], 'sine', 0.07, 0.10);
         } else if (ev.type === 'phase' && st.focusMode === 'statue') {
