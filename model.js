@@ -67,7 +67,7 @@ window.TheraModel = (function () {
       focusHint: 'Mapa da aventura • rastreio de corpo todo',
       showTargetSize: true,
       focusOptions: [
-        { value: 'arena_balls', title: '🏐 Mundo 1 • Arena das Bolas', desc: 'Aventura de corpo todo: afaste até enquadrar o corpo, rebata com a mão indicada e derrube os alvos laterais do fundo da arena.', strictLock: true, lockLabel: 'CORPO TODO', adventure: true },
+        { value: 'arena_balls', title: '🏐 Mundo 1 • Arena das Bolas', desc: 'Corredor de bolas em corpo todo: boneco em escala menor, parede de blocos no fundo e rebote sem travar.', strictLock: true, lockLabel: 'CORPO TODO', adventure: true },
         {
           value: 'lateral_dodge',
           title: 'Zona Segura Lateral (Alternado Dir. ↔ Esq.)',
@@ -94,12 +94,31 @@ window.TheraModel = (function () {
   };
 
   const ADVENTURE_WORLDS = [
-    { id: 'arena_balls', number: 1, name: 'Arena das Bolas', icon: '🏐', desc: 'Corpo todo • rebater e derrubar alvos', playable: true },
+    { id: 'arena_balls', number: 1, name: 'Arena das Bolas', icon: '🏐', desc: 'Corredor • rebater e quebrar blocos', playable: true },
     { id: 'blue_tank', number: 2, name: 'Tanque Azul', icon: '🫧', desc: 'Fechar vazamentos', playable: false },
     { id: 'living_river', number: 3, name: 'Rio Vivo', icon: '🛶', desc: 'Guiar a jangada', playable: false },
     { id: 'reflex_trail', number: 4, name: 'Trilha do Reflexo', icon: '🌲', desc: 'Desviar e agachar', playable: false },
     { id: 'orbital_station', number: 5, name: 'Estação Orbital', icon: '🌌', desc: 'Bolhas e alcance', playable: false }
   ];
+
+  // Mapa da aventura: trilha de mundos + nós das fases da Arena. As
+  // coordenadas são relativas (0–1) para a tela de mapa desenhar o caminho
+  // sem depender do tamanho do aparelho. Progresso é só da sessão/página.
+  const ADVENTURE_MAP = {
+    worlds: [
+      { id: 'arena_balls', x: 0.16, y: 0.62 },
+      { id: 'blue_tank', x: 0.34, y: 0.34 },
+      { id: 'living_river', x: 0.52, y: 0.58 },
+      { id: 'reflex_trail', x: 0.70, y: 0.30 },
+      { id: 'orbital_station', x: 0.88, y: 0.52 }
+    ],
+    arenaPhases: [
+      { id: '1.1', name: 'Primeiro saque', x: 0.07, y: 0.82 },
+      { id: '1.2', name: 'Alvos cruzados', x: 0.16, y: 0.78 },
+      { id: '1.3', name: 'Chuva controlada', x: 0.25, y: 0.82 },
+      { id: 'celebracao', name: 'Celebração', x: 0.34, y: 0.76 }
+    ]
+  };
 
   const CALIB_STEPS = [
     {
@@ -676,29 +695,30 @@ window.TheraModel = (function () {
         st.limbs = false;
         st.currentStepOk = false;
         st.hint = isArena
-          ? (standing
-            ? 'Afaste até aparecer o corpo todo: cabeça, tronco, quadril, joelhos e pés.'
-            : 'Enquadre o corpo sentado: cabeça, tronco, quadril, mãos e joelhos.')
+          ? 'Entrando sem travar — fique de frente e mostre o corpo todo se der.'
           : 'Posicione o paciente de frente para a câmera mostrando cabeça, tronco e membros.';
-        return { stepMeta: null, stepOk: false, anchorPt: null, hint: st.hint };
+        st.currentStepOk = isArena;
+        return { stepMeta: null, stepOk: isArena, anchorPt: null, hint: st.hint };
       }
 
       const fb = getBasicFullBodyMetrics(landmarks);
       st.head = Boolean(fb && fb.headOk);
       st.trunk = Boolean(fb && fb.trunkOk);
       st.limbs = Boolean(fb && fb.limbsOk);
-      const allOk = Boolean(fb && fb.framedOk);
+      const framedOk = Boolean(fb && fb.framedOk);
+      // Arena não trava: enquadramento é orientação rápida, não barreira.
+      // Mesmo com corpo parcial, o boneco mostra o que a câmera vê e o
+      // jogo entra; durante a partida a bola passa no erro sem congelar.
+      const allOk = isArena ? true : framedOk;
       st.currentStepOk = allOk;
 
-      if (allOk) {
-        st.hint = isArena
-          ? 'Corpo todo enquadrado! Iniciando a Arena...'
-          : 'Cabeça, tronco e membros detectados! Iniciando atividade...';
-      } else if (isArena) {
-        const missing = fb && fb.missing.length ? fb.missing.join(', ') : 'corpo todo';
-        st.hint = standing
-          ? `Afaste um pouco e mostre: ${missing}.`
-          : `Ajuste o enquadramento sentado e mostre: ${missing}.`;
+      if (isArena) {
+        const missing = fb && fb.missing.length ? fb.missing.join(', ') : '';
+        st.hint = framedOk
+          ? 'Corpo todo enquadrado! Entrando no corredor...'
+          : `Entrando sem travar — se der, mostre: ${missing || 'corpo todo'}.`;
+      } else if (allOk) {
+        st.hint = 'Cabeça, tronco e membros detectados! Iniciando atividade...';
       } else if (!st.head) {
         st.hint = 'Enquadre a cabeça do paciente na imagem.';
       } else if (!st.trunk) {
@@ -1478,7 +1498,119 @@ window.TheraModel = (function () {
       left: build('left', 11, 13, 15, 19)
     };
   }
+  // Boneco da Arena: a câmera capta o corpo todo, mas quem joga na tela
+  // é um avatar pseudo-3D em escala menor, de costas para a câmera do
+  // jogo, dentro do corredor. Projetamos os pontos rastreados para uma
+  // caixa menor no centro-inferior da arena; assim mão, bola e boneco
+  // compartilham as mesmas coordenadas e o centro não vira uma foto
+  // gigante do paciente. Sem motor 3D: volume vem do desenho no canvas.
+  const ARENA_AVATAR_POINTS = {
+    nose: 0, leftEar: 7, rightEar: 8,
+    leftShoulder: 11, rightShoulder: 12,
+    leftElbow: 13, rightElbow: 14,
+    leftWrist: 15, rightWrist: 16,
+    leftIndex: 19, rightIndex: 20,
+    leftHip: 23, rightHip: 24,
+    leftKnee: 25, rightKnee: 26,
+    leftAnkle: 27, rightAnkle: 28,
+    leftHeel: 29, rightHeel: 30,
+    leftFoot: 31, rightFoot: 32
+  };
+  function arenaAvatarBox(canvasW, canvasH) {
+    const scaleX = 0.54;
+    const scaleY = 0.68;
+    return {
+      x: canvasW * 0.23,
+      y: canvasH * 0.20,
+      w: canvasW * scaleX,
+      h: canvasH * scaleY,
+      centerX: canvasW * 0.50,
+      floorY: canvasH * 0.90,
+      scaleX,
+      scaleY,
+      scale: Math.min(scaleX, scaleY)
+    };
+  }
+  function projectArenaAvatarPoint(rawX, rawY, canvasW, canvasH) {
+    const box = arenaAvatarBox(canvasW, canvasH);
+    return {
+      x: box.centerX + (rawX - canvasW / 2) * box.scaleX,
+      y: box.floorY - (canvasH - rawY) * box.scaleY
+    };
+  }
+  function getArenaAvatar(landmarks, canvasW, canvasH) {
+    const box = arenaAvatarBox(canvasW, canvasH);
+    const points = {};
+    let visibleCount = 0;
+    Object.entries(ARENA_AVATAR_POINTS).forEach(([name, idx]) => {
+      const lm = landmarks && landmarks[idx];
+      if (!lm || !isPointVisible(landmarks, idx, 0.22)) {
+        points[name] = null;
+        return;
+      }
+      const projected = projectArenaAvatarPoint(toScreenX(lm.x), toScreenY(lm.y), canvasW, canvasH);
+      points[name] = { ...projected, visibility: lm.visibility || 0, index: idx };
+      visibleCount += 1;
+    });
+    const midpoint = (a, b) => (a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : (a || b || null));
+    points.head = points.nose || midpoint(points.leftEar, points.rightEar);
+    points.neck = midpoint(points.leftShoulder, points.rightShoulder);
+    points.pelvis = midpoint(points.leftHip, points.rightHip);
+    points.leftHand = midpoint(points.leftWrist, points.leftIndex) || points.leftWrist;
+    points.rightHand = midpoint(points.rightWrist, points.rightIndex) || points.rightWrist;
+    const coreVisible = ['head', 'leftShoulder', 'rightShoulder', 'leftHip', 'rightHip']
+      .filter(name => points[name]).length;
+    return {
+      box,
+      points,
+      visibleCount,
+      coreVisible,
+      hasBody: visibleCount >= 5,
+      headToFeet: Boolean(points.head && (points.leftFoot || points.rightFoot || points.leftAnkle || points.rightAnkle)),
+      scale: box.scale,
+      backView: true
+    };
+  }
+  function getArenaHands(landmarks, canvasW, canvasH) {
+    const avatar = getArenaAvatar(landmarks, canvasW, canvasH);
+    const build = side => {
+      const hand = side === 'right' ? avatar.points.rightHand : avatar.points.leftHand;
+      const wrist = side === 'right' ? avatar.points.rightWrist : avatar.points.leftWrist;
+      const elbow = side === 'right' ? avatar.points.rightElbow : avatar.points.leftElbow;
+      const shoulder = side === 'right' ? avatar.points.rightShoulder : avatar.points.leftShoulder;
+      if (!hand || !wrist) return null;
+      return {
+        side,
+        x: hand.x,
+        y: hand.y,
+        shoulder: shoulder || hand,
+        elbow: elbow || hand,
+        wrist,
+        angle: 90
+      };
+    };
+    return { right: build('right'), left: build('left'), avatar };
+  }
+  function arenaStageFrame(canvasW, canvasH) {
+    const box = arenaAvatarBox(canvasW, canvasH);
+    return {
+      centerX: box.centerX,
+      shoulderY: canvasH * 0.43,
+      shoulderWidth: Math.max(92, canvasW * 0.17),
+      floorY: box.floorY,
+      backWall: {
+        x: canvasW * 0.285,
+        y: canvasH * 0.205,
+        w: canvasW * 0.43,
+        h: canvasH * 0.43
+      },
+      canvasW,
+      canvasH
+    };
+  }
+
   function getWaveFrame(canvasW, canvasH) {
+    if (state.focusMode === 'arena_balls') return arenaStageFrame(canvasW, canvasH);
     const b = state.baseline;
     const centerX = b.calibrated ? b.sternumX : canvasW / 2;
     const shoulderY = b.calibrated ? b.shoulderCenterY : canvasH * 0.46;
@@ -1794,36 +1926,43 @@ window.TheraModel = (function () {
   function createArenaBlocks(canvasW, canvasH) {
     const g = state.wave1;
     const phase = arenaPhase();
-    // Teste real no notebook: alvos grandes no topo cobriam rosto, mãos e
-    // leitura do jogo. Agora são painéis pequenos nas laterais distantes
-    // da arena, fora do centro e fora da faixa superior principal. O meio
-    // da tela fica livre para corpo, bola e movimento.
-    const r = Math.max(18, Math.min(30, Math.min(canvasW, canvasH) * 0.040));
-    const sideSlots = [
-      { x: 0.085, y: 0.46 }, { x: 0.915, y: 0.46 },
-      { x: 0.125, y: 0.64 }, { x: 0.875, y: 0.64 },
-      { x: 0.085, y: 0.82 }, { x: 0.915, y: 0.82 },
-      { x: 0.165, y: 0.89 }, { x: 0.835, y: 0.89 }
-    ];
+    // Parede de blocos no fundo do corredor, como no jogo das bolas:
+    // distante, menor que o boneco e integrada à parede final. Não é
+    // uma fileira grande colada no topo; o boneco fica em primeiro plano
+    // e os blocos aparecem atrás dele, quebrando um a um.
+    const wall = arenaStageFrame(canvasW, canvasH).backWall;
+    const cols = phase.goal <= 4 ? 4 : (phase.goal <= 6 ? 3 : 4);
+    const rows = Math.ceil(phase.goal / cols);
+    const cellW = wall.w / cols;
+    const cellH = Math.min(canvasH * 0.105, wall.h / Math.max(2, rows));
+    const blockW = Math.max(34, Math.min(74, cellW * 0.78));
+    const blockH = Math.max(22, Math.min(42, cellH * 0.72));
+    const startY = wall.y + canvasH * 0.075;
     g.arenaBlocks = Array.from({ length: phase.goal }, (_, i) => {
-      const slot = sideSlots[i % sideSlots.length];
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const rowCount = Math.min(cols, phase.goal - row * cols);
+      const rowOffset = (cols - rowCount) * cellW / 2;
       return {
         id: i,
         kind: 'arena_block',
-        x: canvasW * slot.x,
-        y: canvasH * slot.y,
-        r,
-        w: r * 2.45,
-        h: r * 1.55,
-        side: slot.x < 0.5 ? 'left' : 'right',
+        x: wall.x + rowOffset + cellW * (col + 0.5),
+        y: startY + row * cellH,
+        r: Math.max(14, Math.min(24, blockH * 0.52)),
+        w: blockW,
+        h: blockH,
+        col,
+        row,
+        side: col < cols / 2 ? 'left' : 'right',
         active: true,
         label: '★',
         symbol: '★',
-        shape: 'panel',
+        shape: 'block',
         requiredSide: null,
         pulse: i * 0.35
       };
     });
+    g.arenaBackWall = wall;
     g.targets = g.arenaBlocks;
   }
   function resetArenaBall(ball, canvasW, canvasH, now, delayMs) {
@@ -1834,19 +1973,24 @@ window.TheraModel = (function () {
     ball.requiredSide = arenaRequiredSideForBall(ball.seq);
     const handSide = ball.requiredSide || (ball.seq % 2 === 0 ? 'right' : 'left');
     const sign = anatomicalScreenSign(handSide);
-    const lateral = frame.shoulderWidth * (0.34 + ((ball.seq * 37) % 53) / 100);
-    const vertical = frame.shoulderWidth * (-0.62 + ((ball.seq * 29) % 101) / 100);
-    ball.interceptX = Math.max(54, Math.min(canvasW - 54, frame.centerX + sign * lateral));
-    ball.interceptY = Math.max(96, Math.min(canvasH - 64, frame.shoulderY + vertical));
-    ball.x = canvasW / 2 + (ball.interceptX - canvasW / 2) * 0.18;
-    ball.y = canvasH * 0.44 + (ball.interceptY - canvasH * 0.44) * 0.18;
-    ball.z = 0.04;
-    ball.r = 14;
+    const lateral = frame.shoulderWidth * (0.30 + ((ball.seq * 37) % 62) / 100);
+    const vertical = frame.shoulderWidth * (-0.72 + ((ball.seq * 29) % 112) / 100);
+    ball.interceptX = Math.max(canvasW * 0.18, Math.min(canvasW * 0.82, frame.centerX + sign * lateral));
+    ball.interceptY = Math.max(canvasH * 0.24, Math.min(canvasH * 0.78, frame.shoulderY + vertical));
+    // Nasce na parede do fundo e vem pelo corredor em direção ao boneco.
+    ball.originX = frame.backWall.x + frame.backWall.w * (0.24 + ((ball.seq * 31) % 53) / 100);
+    ball.originY = frame.backWall.y + frame.backWall.h * (0.28 + ((ball.seq * 17) % 42) / 100);
+    ball.x = ball.originX;
+    ball.y = ball.originY;
+    ball.z = 0.02;
+    ball.r = 10;
+    ball.missed = false;
+    ball.passedPlayer = false;
     // Curva lateral suave: desvia no caminho e volta para o ponto de rebote,
     // então anima a trajetória sem mudar a regra da mão indicada.
     ball.curvePx = (((ball.seq * 53) % 81) - 40) / 40 * Math.min(54, canvasW * 0.045);
     ball.golden = ball.seq > 0 && ball.seq % 5 === 4;
-    ball.interceptR = Math.max(40, waveTargetRadius(canvasW, canvasH) * 0.72 + 26);
+    ball.interceptR = Math.max(34, Math.min(58, canvasW * 0.045));
     ball.state = delayMs > 0 ? 'waiting' : 'incoming';
     ball.readyAt = now + (delayMs || 0);
     ball.targetBlock = null;
@@ -1875,6 +2019,8 @@ window.TheraModel = (function () {
     g.arenaPausedNoHands = false;
     g.arenaPausedOutOfFrame = false;
     g.arenaFraming = null;
+    g.arenaFramingWarning = '';
+    g.arenaMapVisible = false;
     state.target = null;
     createArenaBlocks(canvasW, canvasH);
     g.arenaMaxBalls = arenaMaxBallsForPhase(phase);
@@ -1904,6 +2050,7 @@ window.TheraModel = (function () {
     state.adventure.arenaStars = Math.max(state.adventure.arenaStars || 0, g.arenaStars);
     state.adventure.arenaPhaseIndex = Math.min(ARENA_PHASES.length - 1, completedIndex + 1);
     g.arenaBalls = [];
+    g.arenaMapVisible = true;
     if (!isLightweightMode()) {
       const colors = ['#f97316', '#0284c7', '#16a34a', '#facc15', '#ec4899'];
       for (let i = 0; i < 28; i++) {
@@ -2063,52 +2210,23 @@ window.TheraModel = (function () {
 
     updateArenaHandFeedback(hands, now);
 
+    // NÃO TRAVA: enquadramento/mãos viram aviso pequeno lateral. A bola
+    // continua vindo; se ninguém rebater, ela passa pelo boneco sem acerto
+    // e a próxima entra no ritmo. Nada de pausa por rastreio.
     const framing = landmarks ? getBasicFullBodyMetrics(landmarks) : null;
     g.arenaFraming = framing;
-    if (!framing || !framing.framedOk) {
-      if (!g.arenaPausedOutOfFrame) {
-        g.arenaPausedOutOfFrame = true;
-        const missing = framing && framing.missing && framing.missing.length
-          ? framing.missing.join(', ') : 'corpo todo';
-        setWavePrompt(
-          presentationText(
-            `Pausado: volte ao enquadramento e mostre ${missing}`,
-            `👀 Pausado: mostra ${missing} para continuar!`,
-            `FORA DO ENQUADRAMENTO — MOSTRE ${missing.toUpperCase()}`
-          ),
-          'PAUSADO', g.progress
-        );
-        events.push({ type: 'phase', phase: 'arena_paused_out_of_frame', missing: framing ? framing.missing : [] });
-      }
-      g.arenaLastUpdateAt = now;
-      return;
-    }
-    if (g.arenaPausedOutOfFrame) {
-      g.arenaPausedOutOfFrame = false;
-      updateArenaPrompt();
-      events.push({ type: 'phase', phase: 'arena_back_in_frame' });
-    }
-
+    g.arenaPausedNoHands = false;
+    g.arenaPausedOutOfFrame = false;
     const requiredHandsPresent = waveCfg().side === 'right' || waveCfg().side === 'left'
       ? !!hands[waveCfg().side]
       : !!(hands.right || hands.left);
-    if (!requiredHandsPresent) {
-      if (!g.arenaPausedNoHands) {
-        g.arenaPausedNoHands = true;
-        setWavePrompt(
-          presentationText('Mostre as mãos para a câmera para continuar', '👀 Mostra as mãozinhas para continuar!', 'MÃOS FORA DA CÂMERA — PAUSADO'),
-          'PAUSADO', g.progress
-        );
-        events.push({ type: 'phase', phase: 'arena_paused_no_hands' });
-      }
-      g.arenaLastUpdateAt = now;
-      return;
-    }
-    if (g.arenaPausedNoHands) {
-      g.arenaPausedNoHands = false;
-      updateArenaPrompt();
-      events.push({ type: 'phase', phase: 'arena_resumed' });
-    }
+    const missing = framing && framing.missing && framing.missing.length
+      ? framing.missing.join(', ') : '';
+    g.arenaFramingWarning = !landmarks
+      ? 'Sem rastreio agora • jogo continua'
+      : (!framing.framedOk
+        ? `Mostre ${missing || 'o corpo todo'} • jogo continua`
+        : (!requiredHandsPresent ? 'Mostre as mãos • jogo continua' : ''));
 
     const dt = Math.max(0, Math.min(0.05, (now - (typeof g.arenaLastUpdateAt === 'number' ? g.arenaLastUpdateAt : now)) / 1000));
     g.arenaLastUpdateAt = now;
@@ -2118,7 +2236,7 @@ window.TheraModel = (function () {
       g.arenaSpawnAt = now + arenaRhythm().spawnMs;
     }
 
-    const nearRadius = Math.max(34, waveTargetRadius(canvasW, canvasH) * 0.72);
+    const nearRadius = Math.max(28, Math.min(46, canvasW * 0.038));
     for (const ball of [...g.arenaBalls]) {
       if (ball.state === 'waiting') {
         if (now >= ball.readyAt) ball.state = 'incoming';
@@ -2136,17 +2254,21 @@ window.TheraModel = (function () {
         // tranquila e chega com energia, sem encurtar demais a janela.
         const approachBoost = 0.78 + Math.max(0, Math.min(1, ball.z)) * 0.55;
         ball.z += phase.speed * arenaDifficultyMultiplier() * approachBoost * dt;
-        const depth = Math.max(0, Math.min(1, ball.z));
-        ball.x = canvasW / 2 + (ball.interceptX - canvasW / 2) * (0.18 + depth * 0.82)
-          + Math.sin(depth * Math.PI) * (ball.curvePx || 0);
-        ball.y = canvasH * 0.44 + (ball.interceptY - canvasH * 0.44) * (0.18 + depth * 0.82);
-        ball.r = 13 + (nearRadius - 13) * Math.pow(depth, 1.25);
-        ball.interceptR = nearRadius + 26;
+        const depth = Math.max(0, Math.min(1.42, ball.z));
+        const travel = Math.pow(Math.min(1, depth), 1.08);
+        const beyond = Math.max(0, depth - 1);
+        ball.x = (ball.originX || canvasW / 2) + (ball.interceptX - (ball.originX || canvasW / 2)) * travel
+          + Math.sin(Math.min(1, depth) * Math.PI) * (ball.curvePx || 0)
+          + (ball.interceptX - canvasW / 2) * beyond * 0.55;
+        ball.y = (ball.originY || canvasH * 0.40) + (ball.interceptY - (ball.originY || canvasH * 0.40)) * travel
+          + beyond * canvasH * 0.34;
+        ball.r = 9 + (nearRadius - 9) * Math.pow(Math.min(1, depth), 1.25) + beyond * 18;
+        ball.interceptR = nearRadius + 20;
 
-        if (ball.z >= 0.78 && ball.z <= 1.10) {
+        if (ball.z >= 0.74 && ball.z <= 1.08) {
           const allowedSides = ball.requiredSide ? [ball.requiredSide] : ['right', 'left'];
           const correctHand = allowedSides.map(side => hands[side]).filter(Boolean)
-            .find(hand => Math.hypot(hand.x - ball.x, hand.y - ball.y) <= ball.r + 30);
+            .find(hand => Math.hypot(hand.x - ball.x, hand.y - ball.y) <= ball.r + 34);
           if (correctHand) {
             ball.state = 'outgoing';
             ball.impactUntil = now + 150;
@@ -2169,7 +2291,7 @@ window.TheraModel = (function () {
           }
           const wrongSide = ball.requiredSide ? otherSide(ball.requiredSide) : null;
           const wrongHand = wrongSide ? hands[wrongSide] : null;
-          if (wrongHand && Math.hypot(wrongHand.x - ball.x, wrongHand.y - ball.y) <= ball.r + 30 &&
+          if (wrongHand && Math.hypot(wrongHand.x - ball.x, wrongHand.y - ball.y) <= ball.r + 34 &&
               now - g.lastFeedbackAt > 1100) {
             g.lastFeedbackAt = now;
             addArenaImpactRing(wrongHand.x, wrongHand.y, now, 'wrong_hand');
@@ -2178,14 +2300,29 @@ window.TheraModel = (function () {
               events);
           }
         }
-        if (ball.z > 1.12) {
+        if (ball.z > 1.10 && !ball.missed) {
+          // Erro não trava nem some com a bola: ela passa pelo jogador,
+          // sem acerto e sem retirar ponto. A próxima já fica agendada.
+          ball.missed = true;
+          ball.passedPlayer = true;
+          ball.state = 'passing';
           g.arenaStreak = 0;
+          g.arenaSpawnAt = Math.min(g.arenaSpawnAt || now, now + 260);
           addArenaImpactRing(ball.interceptX, ball.interceptY, now, 'miss');
           gentleWaveFeedback(ball.interceptX, ball.interceptY,
-            presentationText('Quase! A próxima bola já vem', '⭐ Quase! Tenta a próxima!', 'QUASE — PRÓXIMA BOLA'),
+            presentationText('Passou! A próxima já vem', '⭐ Passou! Tenta a próxima!', 'PASSOU — PRÓXIMA BOLA'),
             events);
-          events.push({ type: 'arena_missed' });
-          resetArenaBall(ball, canvasW, canvasH, now, arenaRhythm().missMs);
+          events.push({ type: 'arena_missed', passedPlayer: true });
+        }
+      } else if (ball.state === 'passing') {
+        ball.z += phase.speed * arenaDifficultyMultiplier() * 1.45 * dt;
+        const beyond = Math.max(0, ball.z - 1);
+        ball.x = ball.interceptX + (ball.interceptX - canvasW / 2) * beyond * 0.55
+          + Math.sin(Math.min(1, ball.z) * Math.PI) * (ball.curvePx || 0) * 0.25;
+        ball.y = ball.interceptY + beyond * canvasH * 0.34;
+        ball.r = nearRadius + beyond * 42;
+        if (ball.z >= 1.42 || ball.y - ball.r > canvasH + 24) {
+          resetArenaBall(ball, canvasW, canvasH, now, Math.min(140, arenaRhythm().missMs));
         }
       } else if (ball.state === 'outgoing') {
         // Retorno rápido e impactante: o prêmio do rebote aparece logo.
@@ -2199,7 +2336,7 @@ window.TheraModel = (function () {
         ball.x = block.x + (ball.fromX - block.x) * depth;
         ball.y = block.y + (ball.fromY - block.y) * depth
           - Math.sin((1 - depth) * Math.PI) * Math.min(30, canvasH * 0.04);
-        ball.r = Math.max(12, nearRadius * (0.38 + depth * 0.62));
+        ball.r = Math.max(9, nearRadius * (0.30 + depth * 0.70));
         if (ball.z <= 0.06) hitArenaBlock(ball, canvasW, canvasH, now, events);
       }
     }
@@ -2249,6 +2386,9 @@ window.TheraModel = (function () {
       arenaPausedNoHands: false,
       arenaPausedOutOfFrame: false,
       arenaFraming: null,
+      arenaFramingWarning: '',
+      arenaMapVisible: false,
+      arenaBackWall: null,
       arenaHandFeedback: null,
       arenaImpactRings: [],
       arenaFragments: [],
@@ -2495,7 +2635,9 @@ window.TheraModel = (function () {
       startWave1Game(canvasW, canvasH, now);
     }
     const events = [];
-    const hands = getWaveHands(landmarks);
+    const hands = state.focusMode === 'arena_balls'
+      ? getArenaHands(landmarks, canvasW, canvasH)
+      : getWaveHands(landmarks);
     const previousUpdateAt = state.wave1.lastUpdateAt || now;
     state.wave1.lastUpdateAt = previousUpdateAt;
     // updateGoNoGo usa lastUpdateAt para pausar sem rastreio; atualiza depois.
@@ -2983,6 +3125,8 @@ ${posturalBlock}`;
     REPORTS_ENABLED,
     SESSION_CONFIGS,
     ADVENTURE_WORLDS,
+    ADVENTURE_MAP,
+    ARENA_PHASES,
     CALIB_STEPS,
     CALIB_STEPS_FULL,
     state,
@@ -2998,6 +3142,9 @@ ${posturalBlock}`;
     isPointVisible,
     getAxialSkeletonPoints,
     getBasicFullBodyMetrics,
+    getArenaAvatar,
+    getArenaHands,
+    arenaStageFrame,
     evaluateSequentialCalibration,
     commitCurrentCalibrationStep,
     capturePosturalBaseline,

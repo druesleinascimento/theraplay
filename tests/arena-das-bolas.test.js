@@ -81,7 +81,11 @@ function setup(config = {}) {
   return lm;
 }
 function putHandOnBall(lm, side, ball) {
-  setArm(lm, side, side === 'right' ? [650, 360] : [350, 360], [ball.x, ball.y]);
+  // A mão joga nas coordenadas do boneco em escala menor; o teste inverte
+  // a projeção para colocar a mão real onde o boneco toca a bola.
+  const rawX = W / 2 + (ball.x - W / 2) / 0.54;
+  const rawY = H - (H * 0.90 - ball.y) / 0.68;
+  setArm(lm, side, side === 'right' ? [650, 360] : [350, 360], [rawX, rawY]);
 }
 function forceBlockHit(lm, now) {
   const g = Model.state.wave1;
@@ -117,20 +121,24 @@ lm[31].visibility = 0.05; lm[32].visibility = 0.05;
 let framing = Model.getBasicFullBodyMetrics(lm);
 ok(!framing.framedOk && framing.missing.includes('pés'), 'em pé sem pés pede afastar/mostrar os pés');
 let calib = Model.evaluateSequentialCalibration(lm);
-ok(!calib.stepOk && calib.hint.includes('pés'), 'calibração em pé orienta mostrar os pés');
+ok(calib.stepOk && calib.hint.includes('pés') && calib.hint.includes('sem travar'), 'calibração em pé orienta mostrar os pés sem travar a entrada');
 Model.state.therapistConfig.position = 'seated';
 framing = Model.getBasicFullBodyMetrics(lm);
 ok(framing.framedOk, 'sentado enquadra sem exigir pés');
 calib = Model.evaluateSequentialCalibration(lm);
-ok(calib.stepOk && calib.hint.includes('Corpo todo'), 'calibração sentada aceita corpo visível conforme posição');
+ok(calib.stepOk && calib.hint.includes('Entrando'), 'calibração sentada entra sem barreira');
+calib = Model.evaluateSequentialCalibration(null);
+ok(calib.stepOk && calib.hint.includes('sem travar'), 'sem rastreio a Arena também não trava na entrada');
 
 // Alvos fora do topo e do centro, em todas as fases.
 lm = setup();
 Model.startWave1Game(W, H, 0);
 function assertBlocksClear(message) {
   const blocks = Model.state.wave1.arenaBlocks;
-  ok(blocks.every(b => b.y >= H * 0.42 && b.r <= 30), `${message}: alvos pequenos fora da faixa superior`);
-  ok(blocks.every(b => b.x < W * 0.22 || b.x > W * 0.78), `${message}: centro livre para corpo e movimento`);
+  const wall = Model.state.wave1.arenaBackWall;
+  ok(wall && blocks.every(b => b.x >= wall.x && b.x <= wall.x + wall.w && b.y >= wall.y && b.y <= wall.y + wall.h), `${message}: blocos ficam na parede do fundo do corredor`);
+  ok(blocks.every(b => b.y >= H * 0.24 && b.w <= 74 && b.h <= 42), `${message}: blocos distantes e menores que o boneco, sem parede grande no topo`);
+  ok(blocks.every(b => b.y < H * 0.62), `${message}: parede de blocos fica atrás do boneco, não sobre ele`);
 }
 assertBlocksClear('fase 1.1');
 
@@ -177,36 +185,44 @@ setArm(lm, 'right', [650, 360], [620, 470]);
 now += 50;
 const missEvents = Model.updateWave1Game(lm, W, H, now);
 ok(Model.state.score === scoreBeforeMiss && Model.state.wave1.arenaStreak === 0, 'bola que passa não retira ponto');
-ok(missEvents.some(e => e.type === 'arena_missed'), 'bola que passa gera nova chance');
+ok(missEvents.some(e => e.type === 'arena_missed' && e.passedPlayer), 'bola que passa pelo jogador gera nova chance');
+ok(ball.state === 'passing' && ball.passedPlayer, 'no erro a bola continua passando pelo boneco, sem sumir nem travar');
+const passingZ = ball.z;
+now += 50;
+Model.updateWave1Game(lm, W, H, now);
+ok(ball.z > passingZ && ball.y > ball.interceptY, 'bola do erro atravessa o plano do jogador e sai de cena');
 
-// Fora do enquadramento: pausa gentil, aviso claro e nenhum ponto perdido.
+// Fora do enquadramento/sem mãos: NÃO TRAVA. Aviso pequeno, bola segue,
+// passa sem acerto e a próxima entra.
 ball = Model.state.wave1.arenaBalls[0];
-ball.state = 'incoming'; ball.z = 0.55;
-const zBeforePause = ball.z;
-const scoreBeforeFramePause = Model.state.score;
+ball.state = 'incoming'; ball.z = 0.55; ball.missed = false; ball.passedPlayer = false;
+const zBeforeNoFrame = ball.z;
+const scoreBeforeNoFrame = Model.state.score;
 now += 50;
-const framePauseEvents = Model.updateWave1Game(null, W, H, now);
-ok(ball.z === zBeforePause && Model.state.wave1.arenaPausedOutOfFrame, 'fora do enquadramento a Arena pausa');
-ok(Model.state.score === scoreBeforeFramePause && Model.state.wave1.prompt.includes('enquadramento'), 'pausa por enquadramento avisa sem punir');
-ok(framePauseEvents.some(e => e.phase === 'arena_paused_out_of_frame'), 'pausa por enquadramento gera evento para som/HUD');
-now += 50;
-const frameResumeEvents = Model.updateWave1Game(lm, W, H, now);
-ok(!Model.state.wave1.arenaPausedOutOfFrame && ball.z > zBeforePause, 'de volta ao enquadramento a Arena retoma');
-ok(frameResumeEvents.some(e => e.phase === 'arena_back_in_frame'), 'retorno ao enquadramento gera evento de retomada');
-
-// Pausa sem mãos com corpo enquadrado em pé: bola não avança nem cobra.
+Model.updateWave1Game(null, W, H, now);
+ok(ball.z > zBeforeNoFrame && !Model.state.wave1.arenaPausedOutOfFrame, 'fora do enquadramento a bola continua, sem pausa');
+ok(Model.state.score === scoreBeforeNoFrame && Model.state.wave1.arenaFramingWarning.includes('jogo continua'), 'aviso de enquadramento é pequeno e não pune');
 Model.state.therapistConfig.position = 'standing';
 lm[15].visibility = 0.05; lm[16].visibility = 0.05; lm[19].visibility = 0.05; lm[20].visibility = 0.05;
-ball.state = 'incoming'; ball.z = 0.55;
+ball.state = 'incoming'; ball.z = 0.55; ball.missed = false; ball.passedPlayer = false;
 const zBeforeNoHands = ball.z;
 now += 50;
 Model.updateWave1Game(lm, W, H, now);
-ok(ball.z === zBeforeNoHands && Model.state.wave1.arenaPausedNoHands, 'sem mãos a Arena pausa mesmo com corpo enquadrado');
+ok(ball.z > zBeforeNoHands && !Model.state.wave1.arenaPausedNoHands, 'sem mãos a bola continua, sem pausa');
+ok(Model.state.wave1.arenaFramingWarning.includes('jogo continua'), 'sem mãos só aparece aviso lateral, sem travar');
 lm[15].visibility = 0.99; lm[16].visibility = 0.99; lm[19].visibility = 0.99; lm[20].visibility = 0.99;
 Model.state.therapistConfig.position = 'seated';
+// Sem rebote, a bola atravessa e depois reposiciona para a próxima.
+ball.state = 'incoming'; ball.z = 1.09; ball.missed = false; ball.passedPlayer = false;
+setArm(lm, 'right', [650, 360], [620, 470]);
 now += 50;
 Model.updateWave1Game(lm, W, H, now);
-ok(!Model.state.wave1.arenaPausedNoHands && ball.z > zBeforeNoHands, 'com mãos de volta a Arena retoma');
+ok(ball.state === 'passing' && ball.passedPlayer, 'sem rebote a bola passa pelo jogador');
+for (let i = 0; i < 20 && ball.state === 'passing'; i++) {
+  now += 50;
+  Model.updateWave1Game(lm, W, H, now);
+}
+ok(ball.state === 'waiting' || ball.state === 'incoming', 'depois de passar, a próxima bola já vem');
 
 // Progressão 1.1 -> 1.2 -> 1.3 -> celebração -> completa, com estrelas.
 lm = setup({ side: 'right', difficulty: 'normal' });
@@ -246,7 +262,7 @@ ok(Model.state.wave1.arenaBalls.length >= 2 && Model.state.wave1.arenaBalls.leng
 completeCurrentPhase();
 now = Model.state.wave1.phaseEndsAt + 1;
 Model.updateWave1Game(lm, W, H, now);
-ok(Model.state.wave1.arenaPhaseIndex === 3 && Model.state.wave1.arenaBlocks.length === 8, 'avança para celebração com painéis laterais');
+ok(Model.state.wave1.arenaPhaseIndex === 3 && Model.state.wave1.arenaBlocks.length === 8, 'avança para celebração com parede de blocos no fundo');
 assertBlocksClear('celebração');
 completeCurrentPhase();
 ok(Model.state.wave1.phase === 'complete' && Model.state.wave1.arenaStars === 3, 'celebração completa a Arena com 3 estrelas');
@@ -258,8 +274,8 @@ Model.startWave1Game(W, H, 0);
 ok(Model.state.wave1.arenaBalls[0].requiredSide === 'right', 'alternado começa indicando mão direita');
 ball = Model.state.wave1.arenaBalls[0];
 ball.state = 'incoming'; ball.z = 1.11;
-Model.updateWave1Game(lm, W, H, 50);
-ok(ball.requiredSide === 'left', 'alternado troca a mão indicada na próxima bola');
+for (let t = 50; t <= 700 && !Model.state.wave1.arenaBalls.some(b => b.requiredSide === 'left'); t += 50) Model.updateWave1Game(lm, W, H, t);
+ok(Model.state.wave1.arenaBalls.some(b => b.requiredSide === 'left'), 'alternado já traz a próxima bola pedindo a outra mão, sem esperar travar');
 lm = setup({ side: 'bilateral' });
 Model.startWave1Game(W, H, 0);
 ball = Model.state.wave1.arenaBalls[0];
@@ -283,7 +299,7 @@ let handFb = Model.state.wave1.arenaHandFeedback.right;
 ok(handFb.speed > 300 && handFb.trail.length >= 3, 'feedback registra velocidade e rastro curto da mão');
 ok(handFb.vx > 0 && handFb.vy < 0, 'feedback registra direção do movimento da mão');
 ball = Model.state.wave1.arenaBalls[0];
-ball.state = 'incoming'; ball.z = 0.9; ball.x = 720; ball.y = 300; ball.interceptX = 720; ball.interceptY = 300; ball.r = 44;
+ball.state = 'incoming'; ball.z = 0.9; ball.x = 619; ball.y = 358; ball.interceptX = 619; ball.interceptY = 358; ball.r = 44;
 Model.updateWave1Game(lm, W, H, 166);
 ok(ball.state === 'outgoing' && Model.state.wave1.arenaImpactRings.some(r => r.kind === 'rebound'), 'rebote cria anel de impacto na mão');
 
@@ -357,7 +373,13 @@ Model.startWave1Game(W, H, 0);
 ball = Model.state.wave1.arenaBalls[0];
 ball.state = 'incoming'; ball.z = 1.11;
 Model.updateWave1Game(lm, W, H, 1000);
-ok(ball.state === 'waiting' && ball.readyAt - 1000 <= 260, 'erro gera nova chance rápida');
+ok(ball.state === 'passing' && ball.passedPlayer, 'erro faz a bola passar pelo jogador sem acerto');
+let passNow = 1000;
+for (let i = 0; i < 20 && ball.state === 'passing'; i++) {
+  passNow += 50;
+  Model.updateWave1Game(lm, W, H, passNow);
+}
+ok(ball.state === 'waiting' && ball.readyAt - passNow <= 180, 'depois de passar, nova chance entra rápido');
 Model.updateWave1Game(lm, W, H, ball.readyAt + 1);
 ok(ball.state === 'incoming', 'bola de reposição volta a se aproximar logo após o erro');
 
@@ -379,13 +401,33 @@ ok(Model.state.score >= scoreBeforeGolden + 2, 'bola dourada vale ponto do alvo 
 ok(Model.state.floatingTexts.some(item => item.text.includes('dourada')), 'bônus da bola dourada é comunicado na tela');
 
 
-// Fluxo/seleção: mapa em corpo todo, painel visível e lateral isolado.
+// Mapa, cenário, boneco e fluxo sem travas.
+ok(Model.ADVENTURE_MAP.worlds.length === 5 && Model.ADVENTURE_MAP.arenaPhases.length === 4, 'mapa tem trilha de 5 mundos e 4 nós da Arena');
+ok(Model.ADVENTURE_MAP.arenaPhases.map(p => p.id).join(',') === '1.1,1.2,1.3,celebracao', 'mapa mostra fases 1.1, 1.2, 1.3 e celebração');
+lm = setup({ position: 'standing' });
+const avatar = Model.getArenaAvatar(lm, W, H);
+ok(avatar.backView && avatar.scale < 0.7 && avatar.box.w < W * 0.6, 'boneco é pseudo-3D de costas em escala menor');
+ok(avatar.points.head && avatar.points.leftHand && avatar.points.rightHand && avatar.points.leftFoot && avatar.points.rightFoot, 'boneco replica cabeça, mãos e pés do rastreio');
+ok(avatar.headToFeet && avatar.visibleCount >= 14, 'boneco usa corpo todo, cabeça aos pés');
+const avatarHands = Model.getArenaHands(lm, W, H);
+ok(avatarHands.right && avatarHands.right.x > W * 0.45 && avatarHands.right.x < W * 0.75, 'mão do jogo acompanha a mão do boneco em escala menor');
+lm[31].visibility = 0.05; lm[32].visibility = 0.05; lm[15].visibility = 0.05; lm[19].visibility = 0.05;
+const partialAvatar = Model.getArenaAvatar(lm, W, H);
+ok(partialAvatar.hasBody && !partialAvatar.points.leftHand, 'boneco degrada com elegância quando um ponto some, sem travar');
+ok(Model.getArenaAvatar(null, W, H).visibleCount === 0, 'sem rastreio o boneco vira fantasma e o jogo segue');
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const controllerJs = fs.readFileSync(path.join(__dirname, '..', 'controller.js'), 'utf8');
 const viewJs = fs.readFileSync(path.join(__dirname, '..', 'view.js'), 'utf8');
-ok(indexHtml.includes('Arena das Bolas com rastreio de corpo todo'), 'tela de enquadramento apresenta Arena como corpo todo');
-ok(viewJs.includes("segmentMode !== 'full_body'") && viewJs.includes('drawArenaHandFeedback'), 'mapa e feedback de mãos estão no fluxo de corpo todo');
-ok(controllerJs.includes("focusMode !== 'arena_balls'") && controllerJs.includes('arena_paused_out_of_frame'), 'controller separa Arena do lateral e trata pausa por enquadramento');
-ok(!viewJs.includes('ARENA DAS BOLAS\', w / 2'), 'cenário não coloca título grande no topo/centro');
+const modelJs = fs.readFileSync(path.join(__dirname, '..', 'model.js'), 'utf8');
+ok(indexHtml.includes('Mapa da aventura') && indexHtml.includes('1. Arena') && indexHtml.includes('Celebração'), 'tela inicial mostra mapa com trilha, mundos e fases');
+ok(viewJs.includes('Mapa da aventura') && viewJs.includes('adventure-world') && viewJs.includes('phaseCoords.map(phaseNode)'), 'setup mostra mapa de verdade com mundos e fases');
+ok(viewJs.includes('drawArenaMapOverlay') && viewJs.includes('VOCÊ ESTÁ AQUI'), 'fim de fase mostra mapa de progressão');
+ok(viewJs.includes('Corredor fechado com profundidade') && viewJs.includes('Parede final onde mora a parede de blocos'), 'cenário é corredor com parede de blocos no fundo');
+ok(viewJs.includes('drawArenaAvatar') && viewJs.includes('Cabeça de costas') && viewJs.includes('drawArenaCameraPip'), 'jogador vira boneco de costas e câmera real fica em PiP discreto');
+ok(viewJs.includes('options.blocks !== false') && viewJs.includes('drawArenaGame(st, w, h, { balls: false'), 'blocos ficam atrás do boneco e bolas passam na frente');
+ok(!modelJs.includes('arena_paused_out_of_frame') && !modelJs.includes('arena_paused_no_hands'), 'modelo não pausa mais a Arena por enquadramento ou mãos');
+ok(controllerJs.includes('elapsed >= 700') && controllerJs.includes('jogo não') && !controllerJs.includes('arena_paused_out_of_frame'), 'entrada da Arena é orientação rápida, sem barreira');
+ok(viewJs.includes('arenaScenarioCache') && viewJs.includes('Fluidez primeiro'), 'cenário é reaproveitado como imagem pronta para não pesar no navegador');
+ok(viewJs.includes('aviso pequeno na lateral') || viewJs.includes('Aviso pequeno na lateral'), 'aviso de enquadramento fica lateral e pequeno');
 
 console.log(`OK — ${checks} verificações da Arena das Bolas passaram.`);

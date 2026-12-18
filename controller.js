@@ -1102,6 +1102,7 @@
     st.smoothedLandmarks = null;
     st.calibStepIndex = 1;
     st.calibHoldStart = 0;
+    st.calibrationStartedAt = performance.now();
     st.calibAnchor = null;
     st.calibStatus = {
       cervical: false,
@@ -1283,9 +1284,26 @@
       const evalRes = Model.evaluateSequentialCalibration(personDetected ? landmarks : null);
       View.renderArenaFrame(Model, videoEl, personDetected, null);
 
-      // Calibração rápida de Corpo Inteiro (Cabeça, Tronco e Membros simultâneos)
+      // Calibração rápida de Corpo Inteiro. Na Arena é só orientação:
+      // entra em menos de 1s mesmo com corpo parcial, porque o jogo não
+      // pode travar esperando enquadramento perfeito.
       if (st.segmentMode === 'full_body') {
         View.renderCalibrationBadges(Model);
+        if (st.focusMode === 'arena_balls') {
+          const elapsed = now - (st.calibrationStartedAt || now);
+          const pct = Math.min(100, Math.round((elapsed / 700) * 100));
+          View.updateCalibrationProgress(pct, evalRes.hint, true);
+          if (elapsed >= 700) {
+            const dim = View.getCanvasDimensions();
+            Model.capturePosturalBaseline('Arena das Bolas — Corpo Todo', dim.w, dim.h);
+            View.playTone(st.audioEnabled, [523.25, 659.25, 880], 'sine', 0.06, 0.14);
+            unlockAndStartGameplay();
+            renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
+            return;
+          }
+          renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
+          return;
+        }
         if (evalRes.stepOk) {
           if (st.calibHoldStart === 0) st.calibHoldStart = now;
           const heldMs = now - st.calibHoldStart;
@@ -1387,10 +1405,6 @@
           View.playTone(st.audioEnabled, [392, 330], 'sine', 0.06, 0.10);
         } else if (ev.type === 'phase' && ev.phase === 'arena_phase_clear') {
           View.playTone(st.audioEnabled, [523, 659, 784], 'triangle', 0.07, 0.16);
-        } else if (ev.type === 'phase' && ev.phase === 'arena_paused_out_of_frame') {
-          View.playTone(st.audioEnabled, [330, 262], 'sine', 0.07, 0.12);
-        } else if (ev.type === 'phase' && ev.phase === 'arena_back_in_frame') {
-          View.playTone(st.audioEnabled, [523, 659], 'triangle', 0.06, 0.12);
         } else if (ev.type === 'gentle') {
           View.playTone(st.audioEnabled, [300, 260], 'sine', 0.07, 0.10);
         } else if (ev.type === 'phase' && st.focusMode === 'statue') {
