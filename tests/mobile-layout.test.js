@@ -171,4 +171,15 @@ for (const vp of [
   });
 }
 
+
+
+check('indicador mostra desenho, corpo real, gerados, degrau e direção sem poluir o topo', () => {
+  assert.ok(html.includes('id="hudProfile"'));
+  assert.ok(html.includes('id="hudFps"') && html.includes('id="hudPoseFps"') && html.includes('id="hudGeneratedFps"'));
+  assert.match(view, /drawAvg.*drawMin|drawMin.*drawAvg/s);
+  assert.match(view, /hudIntervalMs/);
+  assert.match(view, /D\$\{budget\.rung\}\/\$\{budget\.ceiling\} \$\{budget\.direction\}/);
+  assert.match(view, /não são leituras reais/);
+});
+
 console.log(`OK — ${checks} verificações do layout no celular passaram.`);

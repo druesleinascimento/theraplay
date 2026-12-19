@@ -12,8 +12,33 @@
   aiInputCanvas.height = 180;
   const aiInputCtx = aiInputCanvas.getContext('2d', { alpha: false });
 
+  function deviceProfileEnv() {
+    let pointerCoarse = false;
+    try {
+      pointerCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    } catch (e) {}
+    return {
+      width: window.innerWidth || (window.screen && window.screen.width) || 1280,
+      height: window.innerHeight || (window.screen && window.screen.height) || 800,
+      maxTouchPoints: navigator.maxTouchPoints || 0,
+      pointerCoarse,
+      hardwareConcurrency: navigator.hardwareConcurrency || 0,
+      deviceMemory: navigator.deviceMemory || 0,
+      qualityMode: Model.state.qualityMode,
+      manualLightweight: !!(Model.state.therapistConfig && Model.state.therapistConfig.lightweight)
+    };
+  }
+  function refreshDeviceProfile(preserveQuality = false) {
+    const profile = Model.applyDeviceProfile(deviceProfileEnv(), {
+      preserveQuality,
+      initial: true
+    });
+    return profile;
+  }
+
   let poseInstance = null;
   let poseInitialized = false;
+  let poseOptionsKey = '';
   let mediaStream = null;
   let mediaRecorder = null;
   let recordedChunks = [];
@@ -35,10 +60,14 @@
   // sobreviver e disputar a câmera/estado com a sessão nova.
   let sessionEpoch = 0;
 
+  let aiSendEmaMs = 0;
+  let lastAiVideoTime = -1;
   let renderFrameCount = 0;
   let lastPerfUpdate = performance.now();
   let lastWaveHudUpdate = 0;
   let lastRenderFrameAt = 0;
+  let lastRenderWorkMs = 0;
+  let currentFramePresented = false;
   let waveCompleteFinishTimer = null;
 
   // =========================================================================
@@ -95,13 +124,17 @@
   }
 
   function createAndStartRecorder() {
-    const stream = View.getCanvasStream(30);
+    const profile = Model.currentDeviceProfile();
+    const recording = Model.recordingSettingsFor(profile);
+    const stream = View.getCanvasStream(recording.fps);
     if (!stream || typeof MediaRecorder === 'undefined') return false;
     try {
       recorderMimeType = getSupportedVideoMimeType();
+      const bitrate = recording.bitrate;
+      Model.state.perf.recordingLabel = `${recording.fps} fps`;
       const options = recorderMimeType
-        ? { mimeType: recorderMimeType, videoBitsPerSecond: 2500000 }
-        : { videoBitsPerSecond: 2500000 };
+        ? { mimeType: recorderMimeType, videoBitsPerSecond: bitrate }
+        : { videoBitsPerSecond: bitrate };
 
       const rec = new MediaRecorder(stream, options);
       rec.ondataavailable = (ev) => {
@@ -619,6 +652,7 @@
 
   document.getElementById('btnToggleQuality').addEventListener('click', () => {
     Model.state.qualityMode = Model.state.qualityMode === 'hd' ? 'balanced' : 'hd';
+    refreshDeviceProfile(true);
     View.updateHardwareLabels(Model.state);
   });
 
@@ -957,9 +991,10 @@
     const vh = videoEl.videoHeight || 360;
     const aspect = vw / vh;
     // Entrada menor para o reconhecimento devolver leituras mais frequentes.
-    // Em carga alta, reduz mais um degrau antes de mexer no jogo.
+    // Celular/tablet já nascem em 256 px; só caem para 224 px se a leitura
+    // estiver demorando de verdade, para não perder mãos/pés à toa.
     const qualityLevel = Model.state.adaptiveQuality ? Model.state.adaptiveQuality.level || 0 : 0;
-    const targetWidth = Model.state.ecoThrottle || qualityLevel >= 2 ? 256 : 320;
+    const targetWidth = Model.aiInputWidthFor(Model.currentDeviceProfile(), aiSendEmaMs, qualityLevel);
     const targetHeight = Math.max(144, Math.round(targetWidth / aspect));
     // Não redimensionar a cada leitura: trocar width/height limpa e
     // realoca o canvas, roubando tempo justamente do rastreio.
@@ -975,6 +1010,20 @@
     if (typeof Pose === 'undefined') {
       throw new Error('Biblioteca MediaPipe não carregou. Verifique a internet e recarregue.');
     }
+    const profile = Model.currentDeviceProfile();
+    const isArena = Model.state.focusMode === 'arena_balls';
+    const modelComplexity = isArena ? profile.modelComplexityArena : profile.modelComplexityUpper;
+    const smoothLandmarks = isArena ? profile.smoothLandmarksArena : profile.smoothLandmarksUpper;
+    const nextPoseOptionsKey = `${modelComplexity}:${smoothLandmarks ? 1 : 0}`;
+    if (poseInstance && poseOptionsKey && poseOptionsKey !== nextPoseOptionsKey) {
+      // Trocar lite/completo na mesma página: recria o rastreador em vez de
+      // confiar que o grafo antigo troca de modelo no meio do caminho.
+      try {
+        if (typeof poseInstance.close === 'function') poseInstance.close();
+      } catch (e) {}
+      poseInstance = null;
+      poseInitialized = false;
+    }
     if (!poseInstance) {
       poseInstance = new Pose({
         // A3: WASM/modelos são carregados por esta URL em tempo de execução
@@ -982,18 +1031,26 @@
         // principal pose.js, fixado na mesma versão, tem SRI no index.html.
         locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${file}`
       });
-      poseInstance.setOptions({
-        modelComplexity: 1,
-        smoothLandmarks: true,
-        enableSegmentation: false,
-        minDetectionConfidence: 0.50,
-        minTrackingConfidence: 0.50
-      });
       poseInstance.onResults((results) => {
         if (Model.state.phase !== 'calibrating' && Model.state.phase !== 'playing') return;
         Model.updateSmoothedLandmarks(results.poseLandmarks);
       });
     }
+    // Arena em celular/tablet usa modelo lite e sem suavização dupla;
+    // Onda 1/MMSS mantém modelo completo, porque ali a leitura fina da
+    // mão/ombro pesa mais que o ganho de velocidade.
+    Model.state.poseSmoothingMode = smoothLandmarks ? 'mediapipe' : 'local';
+    Model.state.perf.poseModelLabel = modelComplexity === 0
+      ? 'Lite (Arena celular/tablet)'
+      : 'Completo';
+    poseInstance.setOptions({
+      modelComplexity,
+      smoothLandmarks,
+      enableSegmentation: false,
+      minDetectionConfidence: modelComplexity === 0 ? 0.45 : 0.50,
+      minTrackingConfidence: modelComplexity === 0 ? 0.45 : 0.50
+    });
+    poseOptionsKey = nextPoseOptionsKey;
     if (!poseInitialized) {
       if (typeof poseInstance.initialize === 'function') await poseInstance.initialize();
       poseInitialized = true;
@@ -1026,11 +1083,12 @@
     isFinishing = false;
     isStartingArena = true;
 
-    const isHd = Model.state.qualityMode === 'hd';
-    const camW = isHd ? 1280 : 640;
-    const camH = isHd ? 720 : 480;
+    readTherapistConfigFromPanel();
+    const profile = refreshDeviceProfile(false);
+    const camW = profile.cameraWidth;
+    const camH = profile.cameraHeight;
 
-    Model.state.perf.configuredQuality = isHd ? 'HD Nítido (720p)' : 'Equilibrado (480p)';
+    Model.state.perf.configuredQuality = `${profile.label} • degrau 0/${profile.frameBudgetCeiling} • meta 60 fps (${camW}×${camH})`;
     Model.state.perf.cameraFacingLabel = Model.state.cameraFacing === 'user' ? 'Frontal (Selfie)' : 'Traseira (Tripé/TV)';
 
     View.initAudio();
@@ -1050,7 +1108,7 @@
             facingMode: { ideal: Model.state.cameraFacing },
             width: { ideal: camW },
             height: { ideal: camH },
-            frameRate: { ideal: 30, max: 60 }
+            frameRate: { ideal: profile.cameraFrameRate || 30, max: profile.cameraFrameRate || 30 }
           },
           audio: false
         }, 15000);
@@ -1063,7 +1121,12 @@
           throw e;
         }
         stream = await getUserMediaWithTimeout({
-          video: { facingMode: { ideal: Model.state.cameraFacing } },
+          video: {
+            facingMode: { ideal: Model.state.cameraFacing },
+            width: { max: camW },
+            height: { max: camH },
+            frameRate: { max: profile.cameraFrameRate || 30 }
+          },
           audio: false
         }, 12000);
       }
@@ -1083,7 +1146,12 @@
       View.updateLoadingUi('Estabilizando Vídeo...', 'Passo 2/3: Sincronizando imagem da câmera...', 55);
       await waitForValidVideoFrame(10000);
 
-      Model.state.perf.actualCameraRes = `${videoEl.videoWidth}×${videoEl.videoHeight}`;
+      const trackSettings = stream.getVideoTracks && stream.getVideoTracks()[0] &&
+        typeof stream.getVideoTracks()[0].getSettings === 'function'
+        ? stream.getVideoTracks()[0].getSettings()
+        : null;
+      Model.state.perf.actualCameraRes = `${videoEl.videoWidth}×${videoEl.videoHeight}` +
+        (trackSettings && trackSettings.frameRate ? ` @ ${Math.round(trackSettings.frameRate)} fps` : '');
 
       View.updateLoadingUi('Carregando IA Motora...', 'Passo 3/3: Preparando rastreio...', 82);
       await ensureMediaPipeReady();
@@ -1162,6 +1230,8 @@
     st.baseline.calibrated = false;
 
     isProcessingFrame = false;
+    aiSendEmaMs = 0;
+    lastAiVideoTime = -1;
     updateFullscreenDockUi();
     View.setArenaHudMode('calibrating');
     View.renderCalibrationBadges(Model);
@@ -1223,6 +1293,7 @@
     renderFrameCount = 0;
     lastPerfUpdate = performance.now();
     lastRenderFrameAt = 0;
+    lastRenderWorkMs = 0;
 
     if (timerInterval) clearInterval(timerInterval);
     timerInterval = null;
@@ -1299,26 +1370,49 @@
     // da parada não a tenha alcançado (ela estava aguardando o pose.send).
     if (epoch !== undefined && epoch !== sessionEpoch) return;
     if (Model.state.phase !== 'calibrating' && Model.state.phase !== 'playing') return;
-    if (!isProcessingFrame && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+    const profile = Model.currentDeviceProfile();
+    const qualityLevel = Model.state.adaptiveQuality ? Model.state.adaptiveQuality.level || 0 : 0;
+    let sendMs = 0;
+    // Só uma leitura por vez e sempre do quadro mais novo da câmera:
+    // quadro velho não entra em fila; se a câmera ainda não entregou um
+    // quadro novo, não gastamos rastreio repetindo a mesma imagem.
+    const videoTime = typeof videoEl.currentTime === 'number' ? videoEl.currentTime : -1;
+    const hasNewVideoFrame = videoTime < 0 || videoTime !== lastAiVideoTime;
+    if (!isProcessingFrame && hasNewVideoFrame && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
       isProcessingFrame = true;
+      lastAiVideoTime = videoTime;
       const t0 = performance.now();
       try {
         drawVideoToAiCanvas();
         await poseInstance.send({ image: aiInputCanvas });
-        Model.recordAiLatency(performance.now() - t0);
-      } catch (e) {} finally {
+        sendMs = performance.now() - t0;
+        aiSendEmaMs = aiSendEmaMs ? aiSendEmaMs * 0.72 + sendMs * 0.28 : sendMs;
+        Model.recordAiLatency(sendMs);
+      } catch (e) {
+        sendMs = performance.now() - t0;
+      } finally {
         isProcessingFrame = false;
       }
+    } else if (!hasNewVideoFrame) {
+      sendMs = 0;
     }
     if (epoch !== undefined && epoch !== sessionEpoch) return;
     if (Model.state.phase === 'calibrating' || Model.state.phase === 'playing') {
-      aiLoopTimer = setTimeout(() => aiLoop(epoch), Model.state.ecoThrottle ? 18 : 6);
+      const delay = hasNewVideoFrame
+        ? Model.nextAiDelayMs(profile, sendMs, aiSendEmaMs, qualityLevel)
+        : Math.max(8, profile.poseMinYieldMs || 10);
+      aiLoopTimer = setTimeout(() => aiLoop(epoch), delay);
     }
   }
 
   function renderLoop(epoch) {
+    const workStartedAt = performance.now();
+    currentFramePresented = false;
     try {
       renderLoopFrame(epoch);
+      if (currentFramePresented) {
+        lastRenderWorkMs = Math.max(0, performance.now() - workStartedAt);
+      }
     } catch (err) {
       // Um quadro ruim não pode matar calibração nem gameplay. Antes,
       // qualquer exceção antes do requestAnimationFrame final deixava a
@@ -1339,14 +1433,21 @@
     if (st.phase !== 'calibrating' && st.phase !== 'playing') return;
 
     const now = performance.now();
-    // Qualidade adaptativa por tempo de quadro: sob carga, o modelo
-    // simplifica efeitos/PiP/resolução futura sem tocar no rastreio.
+    // Relógio de apresentação a 60 Hz: em tela mais rápida, espera o
+    // encaixe; em atraso, apresenta uma vez e realinha, sem rajada.
+    const pacing = Model.framePacingDecision(now, lastRenderFrameAt);
+    if (!pacing.present) {
+      renderFrameId = requestAnimationFrame(() => renderLoop(epoch));
+      return;
+    }
+    currentFramePresented = true;
     st.renderDtMs = lastRenderFrameAt ? Math.max(1, Math.min(100, now - lastRenderFrameAt)) : 16.7;
     if (lastRenderFrameAt && typeof Model.recordFrameTime === 'function') {
-      Model.recordFrameTime(now - lastRenderFrameAt, now);
+      Model.recordFrameTime(now - lastRenderFrameAt, now, lastRenderWorkMs);
     }
     lastRenderFrameAt = now;
     renderFrameCount += 1;
+    Model.recordPresentedFrame(now, st.lastAiUpdateTime || 0);
 
     if (now - lastPerfUpdate >= 1000) {
       st.currentFps = renderFrameCount;
@@ -1355,23 +1456,14 @@
 
       if (st.phase === 'playing') {
         Model.recordFpsSample(st.currentFps);
-        if (st.currentFps < 24) {
-          st.lowFpsStreak += 1;
-          if (st.lowFpsStreak >= 3 && !st.ecoThrottle) {
-            st.ecoThrottle = true;
-            st.perf.ecoActivated = true;
-          }
-        } else {
-          st.lowFpsStreak = 0;
-        }
+        st.lowFpsStreak = st.currentFps < 24 ? st.lowFpsStreak + 1 : 0;
         View.updateSessionHud(st);
       }
     }
 
-    const rawLandmarks = st.smoothedLandmarks;
-    const landmarks = st.phase === 'playing' && st.focusMode === 'arena_balls' && typeof Model.getInterpolatedLandmarks === 'function'
-      ? Model.getInterpolatedLandmarks(now)
-      : rawLandmarks;
+    // Contato, física e calibração usam a melhor leitura real. A geração
+    // de quadros completa só a apresentação do boneco/mãos na View.
+    const landmarks = st.smoothedLandmarks;
     const personDetected = !!(landmarks && landmarks.length > 0 && (now - st.lastAiUpdateTime < 1500));
 
     // CALIBRAÇÃO
@@ -1550,7 +1642,9 @@
   }
 
   window.addEventListener('resize', () => {
-    if (Model.state.phase === 'calibrating' || Model.state.phase === 'playing') {
+    // Degrau que exige resize vale na próxima calibração/sessão. Durante
+    // a partida (e principalmente gravando), o canvas não muda de tamanho.
+    if (Model.state.phase === 'calibrating') {
       View.resizeCanvas(Model, videoEl);
     }
   });
@@ -1558,6 +1652,7 @@
   // =========================================================================
   // INICIALIZAÇÃO
   // =========================================================================
+  refreshDeviceProfile(false);
   View.updateDurationPills(Model.state.durationSec);
   View.updateTargetSizePills(Model.state.targetScale);
   View.updateHardwareLabels(Model.state);
