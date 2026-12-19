@@ -182,7 +182,7 @@ for (let i = 0; i < 30 && Model.state.wave1.arenaMapPoints === 0; i++) {
   Model.updateWave1Game(lm, W, H, now);
 }
 ok(Model.state.wave1.arenaMapPoints === 1 && Model.state.score >= 1, 'bola acerta alvo, pontua e volta ao jogo');
-ok(Model.state.wave1.arenaFragments.length > 0, 'alvo quebra em fragmentos no modo normal');
+ok(Model.state.wave1.arenaFragments.length === 0, 'régua baixa nasce sem fragmentos para proteger 60 fps');
 
 // Bola que passa: feedback gentil, sequência zera, ponto não cai.
 const scoreBeforeMiss = Model.state.score;
@@ -364,7 +364,7 @@ Model.updateWave1Game(lm, W, H, 66);
 setArm(lm, 'right', [650, 360], [720, 300]);
 Model.updateWave1Game(lm, W, H, 116);
 let handFb = Model.state.wave1.arenaHandFeedback.right;
-ok(handFb.speed > 300 && handFb.trail.length >= 3, 'feedback registra velocidade e rastro curto da mão');
+ok(handFb.speed > 300 && handFb.trail.length === 0, 'feedback registra velocidade; rastro nasce desligado na régua baixa');
 ok(handFb.vx > 0 && handFb.vy < 0, 'feedback registra direção do movimento da mão');
 ball = Model.state.wave1.arenaBalls[0];
 ball.state = 'incoming'; ball.z = 0.9; ball.x = 619; ball.y = 358; ball.interceptX = 619; ball.interceptY = 358; ball.r = 44;
@@ -519,9 +519,13 @@ ok(interpolated[16].x > Model.state.smoothedLandmarks[16].x && interpolated[16].
   'personagem/mãos interpolam entre leituras sem fugir');
 const staleInterpolated = Model.getInterpolatedLandmarks(1400);
 ok(Math.abs(staleInterpolated[16].x - interpolated[16].x) < 0.02, 'previsão para quando a leitura do corpo fica velha');
-ok(indexHtml.includes('hudPoseFps') && viewJs.includes('Q${adaptiveLevel}'), 'HUD discreto mostra desenho, corpo e qualidade Q');
-ok(controllerJs.includes('getInterpolatedLandmarks(now)') && controllerJs.includes('targetWidth = Model.state.ecoThrottle || qualityLevel >= 2 ? 256 : 320'),
-  'desenho/bolas não esperam a leitura do corpo e entrada da câmera fica leve');
+ok(indexHtml.includes('hudPoseFps') && indexHtml.includes('hudGeneratedFps') && viewJs.includes('D${budget.rung}/${budget.ceiling} ${budget.direction}'),
+  'HUD discreto separa desenho, corpo real, gerados, degrau e direção');
+ok(controllerJs.includes('framePacingDecision(now, lastRenderFrameAt)') &&
+  controllerJs.includes('recordPresentedFrame(now, st.lastAiUpdateTime || 0)') &&
+  controllerJs.includes('const landmarks = st.smoothedLandmarks;') &&
+  viewJs.includes('getInterpolatedLandmarks(performance.now())'),
+  'apresentação mira 60, contato usa leitura real e geração completa só o desenho');
 ok(controllerJs.includes('aiInputCanvas.width !== targetWidth'), 'canvas de leitura não é realocado a cada quadro');
 
 // Bolas contínuas: quadro irregular anda pela distância do tempo real,
@@ -552,6 +556,91 @@ ok(avatar.silhouette === 'human' && avatar.opacity < 1 && avatar.handOpacity ===
 ok(viewJs.includes('arenaBallSprite') && viewJs.includes('arenaBlockSprite') && viewJs.includes('arenaSpriteCache'), 'bolas e alvos usam peças pré-desenhadas reaproveitadas');
 ok(!viewJs.includes('drawArenaCapsule(a, b, width, color, highlight)'), 'personagem não usa mais cápsula com sombra/highlight caro por quadro');
 
+// Perfil por aparelho: celular/tablet nascem leves; notebook forte não
+// fica preso no leve. Arena usa modelo lite no perfil leve, Onda 1 não.
+const phoneProfile = Model.detectDeviceProfile({
+  width: 780, height: 360, maxTouchPoints: 5, pointerCoarse: true,
+  hardwareConcurrency: 8, deviceMemory: 4, qualityMode: 'hd'
+});
+ok(phoneProfile.key === 'phone' && phoneProfile.initialQualityLevel === 3 &&
+  phoneProfile.frameBudgetCeiling === 2 &&
+  phoneProfile.cameraWidth === 640 && phoneProfile.cameraHeight === 360 &&
+  phoneProfile.cameraFrameRate === 30,
+  'A55/celular nasce no degrau 0/Q3, câmera 640x360 a 30, teto de degrau 2');
+ok(phoneProfile.modelComplexityArena === 0 && phoneProfile.modelComplexityUpper === 1 &&
+  phoneProfile.smoothLandmarksArena === false && phoneProfile.smoothLandmarksUpper === true,
+  'Arena celular usa modelo lite sem suavização dupla; MMSS mantém completo');
+const tabletProfile = Model.detectDeviceProfile({
+  width: 1280, height: 800, maxTouchPoints: 10, pointerCoarse: true,
+  hardwareConcurrency: 8, deviceMemory: 4, qualityMode: 'hd'
+});
+ok(tabletProfile.key === 'tablet' && tabletProfile.initialQualityLevel === 3 &&
+  tabletProfile.frameBudgetCeiling === 3,
+  'tablet também nasce no degrau 0/Q3, com teto de degrau 3');
+const notebookProfile = Model.detectDeviceProfile({
+  width: 1280, height: 800, maxTouchPoints: 0, pointerCoarse: false,
+  hardwareConcurrency: 8, deviceMemory: 8, qualityMode: 'hd'
+});
+ok(notebookProfile.key === 'notebook' && notebookProfile.initialQualityLevel === 3 &&
+  notebookProfile.frameBudgetCeiling === 4 &&
+  notebookProfile.cameraWidth === 640 && notebookProfile.modelComplexityArena === 0,
+  'notebook também nasce baixo e só sobe rápido se provar folga, teto de degrau 4');
+ok(Model.detectDeviceProfile({
+  width: 1280, height: 800, maxTouchPoints: 0, hardwareConcurrency: 2, deviceMemory: 8
+}).frameBudgetCeiling === 2, 'notebook fraco tem teto de degrau menor');
+ok(Model.detectDeviceProfile({
+  width: 1280, height: 800, maxTouchPoints: 0, hardwareConcurrency: 8,
+  deviceMemory: 8, manualLightweight: true
+}).modelComplexityArena === 0, 'modo leve manual força Arena lite mesmo no notebook');
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+ok(Model.state.frameBudget.rung === 0 && Model.state.adaptiveQuality.level === 3 &&
+  Model.state.adaptiveQuality.effectsScale === 0 &&
+  Model.state.adaptiveQuality.canvasMaxWidth === Math.round(640 * 0.62),
+  'celular nasce no degrau mínimo seguro, resolução interna baixa e sem efeitos');
+ok(Model.aiInputWidthFor(phoneProfile, 20, 3) === 192 &&
+  Model.aiInputWidthFor(phoneProfile, 70, 3) === 192,
+  'entrada IA celular nasce em 192 no degrau 0');
+ok(Model.aiTargetFps(phoneProfile, 20, 3) === 18 &&
+  Model.aiTargetFps(phoneProfile, 70, 3) === 18 &&
+  Model.nextAiDelayMs(phoneProfile, 10, 20, 3) >= 12 &&
+  Model.nextAiDelayMs(phoneProfile, 60, 70, 3) >= 12,
+  'leitura real do corpo nasce leve e sempre deixa respiro para desenho');
+ok(Model.recordingSettingsFor(phoneProfile).fps === 20 &&
+  Model.recordingSettingsFor(phoneProfile).bitrate === 1000000,
+  'gravação celular nasce leve no degrau 0, sem desligar');
+Model.applyDeviceProfile(tabletProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+ok(Model.state.frameBudget.rung === 0 && Model.state.adaptiveQuality.level === 3 &&
+  Model.state.adaptiveQuality.canvasMaxWidth === Math.round(768 * 0.62),
+  'tablet também nasce na régua baixa');
+Model.recordFrameTime(55, 50000, 30);
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.direction === 'protegendo 60',
+  'quadro muito ruim no tablet protege 60 sem subir');
+Model.applyDeviceProfile(notebookProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.state.phase = 'playing';
+[16, 17, 18, 33, 50, 17, 16, 18].forEach((ms, idx) => Model.recordFrameTime(ms, 60000 + idx * 50));
+Model.updateSmoothedLandmarks(baseLandmarks(), 61000);
+Model.updateSmoothedLandmarks(baseLandmarks(), 61040);
+Model.updateSmoothedLandmarks(baseLandmarks(), 61100);
+const perfSnapshot = Model.getPerfSnapshot();
+ok(perfSnapshot.drawMin < perfSnapshot.drawAvg && perfSnapshot.poseMin <= perfSnapshot.poseAvg &&
+  perfSnapshot.profileKey === 'notebook',
+  'indicador registra média e mínimo recente de desenho e corpo');
+ok(controllerJs.includes('modelComplexityArena') && controllerJs.includes('smoothLandmarksArena') &&
+  controllerJs.includes('frameRate: { ideal: profile.cameraFrameRate || 30, max: profile.cameraFrameRate || 30 }') &&
+  controllerJs.includes('nextAiDelayMs(profile, sendMs, aiSendEmaMs, qualityLevel)') &&
+  controllerJs.includes('lastAiVideoTime'),
+  'controller aplica câmera/modelo/orçamento por perfil sem fila de quadro velho');
+ok(controllerJs.includes('Model.recordingSettingsFor(profile)') &&
+  controllerJs.includes('View.getCanvasStream(recording.fps)') &&
+  controllerJs.includes('videoBitsPerSecond: bitrate'),
+  'gravação usa fps/bitrate do degrau atual sem desligar por padrão');
+ok(viewJs.includes('currentArenaDirtyRects') && viewJs.includes('backgroundPixelsRestored') &&
+  viewJs.includes('continua único, então a gravação'),
+  'fundo estático restaura só pedaços e gravação segue composta');
+
 // Qualidade adaptativa: carga simulada reduz efeitos/PiP/resolução sem
 // mudar regra, velocidade ou boneco.
 lm = setup({ side: 'right', difficulty: 'normal' });
@@ -561,7 +650,7 @@ for (let i = 0; i < 90; i++) {
   qualityNow += 50;
   Model.recordFrameTime(42, qualityNow);
 }
-ok(Model.state.adaptiveQuality.level >= 2, 'quadros lentos sobem a qualidade adaptativa para leve automática');
+ok(Model.state.frameBudget.rung === 0 && Model.state.adaptiveQuality.level === 3, 'quadros lentos mantêm a régua baixa protegendo 60');
 ok(Model.state.adaptiveQuality.effectsScale <= 0.25 && Model.state.adaptiveQuality.pipIntervalMs >= 250,
   'sob carga, efeitos e PiP são reduzidos primeiro');
 ok(Model.state.adaptiveQuality.canvasMaxWidth <= 1024, 'sob carga, teto de resolução do canvas cai para a próxima calibração');
@@ -572,11 +661,222 @@ for (let i = 0; i < 100; i++) {
   qualityNow += 50;
   Model.recordFrameTime(48, qualityNow);
 }
-ok(Model.state.adaptiveQuality.level === 3 && Model.state.adaptiveQuality.effectsScale === 0,
-  'carga persistente chega à qualidade mínima automática');
+ok(Model.state.frameBudget.rung === 0 && Model.state.adaptiveQuality.level === 3 && Model.state.adaptiveQuality.effectsScale === 0,
+  'carga persistente fica no degrau mínimo seguro');
 forceBlockHit(lm, qualityNow + 50);
 ok(Model.state.wave1.arenaFragments.length === 0, 'qualidade mínima automática corta fragmentos sem cortar o ponto');
 ok(Model.state.wave1.arenaMapPoints === 1, 'ponto continua contando sob qualidade adaptativa');
+
+
+// Meta de 60 fps: geração leve completa posições entre leituras reais.
+// Desenho apresentado, corpo real e gerados são contados separados.
+ok(Model.PRESENTATION_TARGET_FPS === 60 && Model.framePacingDecision(1008.3, 1000).present === false &&
+  Model.framePacingDecision(1016.7, 1000).present === true,
+  'relógio de apresentação segura rajada acima de 60 em tela rápida');
+ok(Model.framePacingDecision(1100, 1000).present === true && Model.framePacingDecision(1100, 1000).missedSlots === 5,
+  'engasgo apresenta uma vez e realinha, sem compensar com rajada');
+function generatedCountsForPoseFps(poseFps) {
+  Model.applyDeviceProfile(phoneProfile);
+  setup({ side: 'right', difficulty: 'normal' });
+  const poseInterval = 1000 / poseFps;
+  for (let i = 0; i <= 60; i++) {
+    const t = i * (1000 / 60);
+    const poseAt = Math.floor(t / poseInterval) * poseInterval;
+    Model.recordPresentedFrame(t, poseAt);
+  }
+  return Model.getFrameGenerationSnapshot(1000.001);
+}
+const gen20 = generatedCountsForPoseFps(20);
+const gen24 = generatedCountsForPoseFps(24);
+const gen30 = generatedCountsForPoseFps(30);
+ok(gen20.presentedFps === 60 && gen20.generatedFps === 40,
+  'corpo real a 20/s apresenta 60/s com 40 quadros gerados/completados');
+ok(gen24.presentedFps === 60 && gen24.generatedFps === 36,
+  'corpo real a 24/s apresenta 60/s com 36 quadros gerados/completados');
+ok(gen30.presentedFps === 60 && gen30.generatedFps === 30,
+  'corpo real a 30/s apresenta 60/s com 30 quadros gerados/completados');
+ok(gen30.budgetRung === 0 && gen30.budgetCeiling === 2,
+  'indicador de geração também mostra degrau e teto do aparelho');
+function monotonicGeneratedPose(poseFps) {
+  Model.applyDeviceProfile(phoneProfile);
+  setup({ side: 'right', difficulty: 'normal' });
+  const poseInterval = 1000 / poseFps;
+  const xs = [];
+  let reading = 0;
+  for (let i = 0; i <= 60; i++) {
+    const t = i * (1000 / 60);
+    while (reading * poseInterval <= t + 0.001) {
+      const pose = baseLandmarks();
+      pose[16].x = 0.40 + reading * 0.012;
+      Model.updateSmoothedLandmarks(pose, reading * poseInterval);
+      reading += 1;
+    }
+    xs.push(Model.getInterpolatedLandmarks(t)[16].x);
+  }
+  let monotonic = true;
+  let maxStep = 0;
+  for (let i = 1; i < xs.length; i++) {
+    if (xs[i] + 0.000001 < xs[i - 1]) monotonic = false;
+    maxStep = Math.max(maxStep, Math.abs(xs[i] - xs[i - 1]));
+  }
+  return { monotonic, maxStep };
+}
+[20, 24, 30].forEach(poseFps => {
+  const result = monotonicGeneratedPose(poseFps);
+  ok(result.monotonic && result.maxStep < 0.02,
+    `leituras a ${poseFps}/s geram apresentação intermediária monotônica sem teleporte`);
+});
+const hitch50 = ballDistanceAfter([50, 50]);
+const hitch100 = ballDistanceAfter([100]);
+ok(Math.abs(regularBalls.z - hitch50.z) < 0.012 && Math.abs(regularBalls.z - hitch100.z) < 0.012 &&
+  hitch50.lives === 5 && hitch100.lives === 5,
+  'engasgos de 50/100 ms não acumulam fila, não aceleram a bola nem duplicam vida');
+
+// Régua toda para baixo e subida aos poucos: janela estável com folga
+// real de trabalho, um degrau por vez, espera entre subidas e teto.
+function feedFrames(start, end, frameMs = 1000 / 60, workMs = 6) {
+  for (let t = start; t <= end; t += 1000 / 60) Model.recordFrameTime(frameMs, t, workMs);
+}
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+ok(Model.state.frameBudget.rung === 0 && Model.frameBudgetSettings().canvasScale === 0.62 &&
+  Model.frameBudgetSettings().effectsScale === 0 && Model.frameBudgetSettings().aiInputWidth === 192,
+  'celular nasce no degrau mais leve seguro');
+feedFrames(0, 3983);
+ok(Model.state.frameBudget.rung === 0, 'celular não sobe antes da janela estável completa');
+feedFrames(4000, 4017);
+ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.direction === 'provando degrau' &&
+  Model.state.frameBudget.trialRung === 1 && Model.state.frameBudget.trialFromRung === 0,
+  'celular sobe só um degrau com folga e entra em prova do degrau');
+feedFrames(4033, 7017);
+ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.trialRung === null &&
+  Model.state.frameBudget.safeRung === 1,
+  'degrau que aguenta a prova vira degrau seguro');
+feedFrames(7033, 8983);
+ok(Model.state.frameBudget.rung === 1, 'espera entre subidas impede oscilação rápida');
+feedFrames(9000, 9017);
+ok(Model.state.frameBudget.rung === 2, 'celular sobe o segundo degrau após nova janela e espera');
+feedFrames(9033, 20000);
+ok(Model.state.frameBudget.rung === 2 && Model.state.frameBudget.ceiling === 2,
+  'celular respeita o teto seguro do aparelho');
+const scansAtCeiling = Model.state.frameBudget.scanCount;
+feedFrames(20017, 25000);
+ok(Model.state.frameBudget.scanCount > scansAtCeiling && Model.state.frameBudget.direction === 'estável',
+  'varredura continua durante toda a partida mesmo já estável no teto');
+ok(Model.aiInputWidthFor(phoneProfile, 20, 1) === 256 && Model.aiTargetFps(phoneProfile, 20, 1) === 22 &&
+  Model.recordingSettingsFor(phoneProfile).fps === 24,
+  'degrau alto do celular libera entrada, leitura e gravação aos poucos');
+
+Model.applyDeviceProfile(tabletProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+feedFrames(0, 13500);
+ok(Model.state.frameBudget.rung === 3 && Model.state.frameBudget.ceiling === 3,
+  'tablet sobe gradualmente até o teto 3');
+Model.applyDeviceProfile(notebookProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+ok(Model.state.frameBudget.rung === 0, 'notebook também nasce na régua baixa');
+feedFrames(0, 8000);
+ok(Model.state.frameBudget.rung === 4 && Model.state.frameBudget.ceiling === 4,
+  'notebook com folga sobe rápido, um degrau por vez, até o teto 4');
+ok(Model.frameBudgetSettings().canvasScale === 1 && Model.frameBudgetSettings().effectsScale === 0.35 &&
+  Model.recordingSettingsFor(notebookProfile).fps === 30,
+  'degrau completo só aparece depois de provar folga');
+
+// Histerese: faixa do meio não sobe nem desce; estouro desce rápido e
+// fica protegendo 60 antes de tentar subir de novo.
+Model.applyDeviceProfile(notebookProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+feedFrames(0, 10000, 18.5, 12);
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.direction === 'medindo',
+  'histerese: sem folga real não sobe, sem estouro não desce');
+feedFrames(10017, 14000, 1000 / 60, 6);
+ok(Model.state.frameBudget.rung >= 1, 'com folga real sustentada, volta a subir');
+const rungBeforeHitch = Model.state.frameBudget.rung;
+Model.recordFrameTime(55, 14100, 30);
+ok(Model.state.frameBudget.rung < rungBeforeHitch && Model.state.frameBudget.direction === 'protegendo 60' &&
+  Model.state.frameBudget.learnedCeiling === null,
+  'estouro depois da prova aprovada desce protegendo 60 sem virar teto aprendido');
+const protectedRung = Model.state.frameBudget.rung;
+feedFrames(14117, 20000, 1000 / 60, 6);
+ok(Model.state.frameBudget.rung === protectedRung && Model.state.frameBudget.learnedCeiling === null,
+  'depois do pico, fica um tempo protegendo 60 antes de tentar subir');
+ok(controllerJs.includes('Model.state.phase === \'calibrating\'') &&
+  controllerJs.includes('Degrau que exige resize vale na próxima calibração/sessão'),
+  'resize de degrau não muda canvas no meio da partida/gravação');
+
+// Varredura contínua com aprendizado: subir, provar, reprovar, voltar ao
+// seguro e não repetir o degrau reprovado a cada poucos segundos.
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+feedFrames(0, 4517, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.direction === 'provando degrau',
+  'varredura sobe um pouquinho no visual quando acha folga');
+Model.recordFrameTime(55, 4600, 30);
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.ceiling === 0 &&
+  Model.state.frameBudget.deviceCeiling === 2 && Model.state.frameBudget.learnedCeiling === 0 &&
+  Model.state.frameBudget.direction === 'teto aprendido' && Model.state.frameBudget.failedRungs[1] === 1 &&
+  Model.state.frameBudget.retryNotBefore >= 34600,
+  'queda pós-subida volta ao degrau seguro anterior e marca teto aprendido');
+const scansAfterLearned = Model.state.frameBudget.scanCount;
+feedFrames(4617, 20000, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.direction === 'teto aprendido' &&
+  Model.state.frameBudget.scanCount > scansAfterLearned,
+  'varredura continua, mas não repete degrau reprovado em loop');
+feedFrames(20017, 34583, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 0, 'espera longa do teto aprendido ainda segura a nova tentativa');
+feedFrames(34600, 35050, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.learnedCeiling === null &&
+  Model.state.frameBudget.direction === 'provando degrau',
+  'depois da espera longa, varredura pode provar o degrau de novo');
+
+// Folga excepcional sustentada reabre antes da espera longa, mas só
+// depois de provar folga de verdade por uma janela longa.
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+feedFrames(0, 4517, 1000 / 60, 8);
+Model.recordFrameTime(55, 4600, 30);
+feedFrames(4617, 15500, 1000 / 60, 6);
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.learnedCeiling === 0,
+  'folga excepcional curta ainda não reabre o degrau reprovado');
+feedFrames(15517, 18017, 1000 / 60, 6);
+ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.learnedCeiling === null,
+  'folga excepcional sustentada permite nova prova antes da espera longa');
+
+// Pico isolado fora da prova protege 60, mas não vira teto aprendido.
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+feedFrames(0, 13500, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 2 && Model.state.frameBudget.trialRung === null,
+  'pico isolado será testado depois da prova aprovada');
+Model.recordFrameTime(55, 13600, 30);
+ok(Model.state.frameBudget.rung < 2 && Model.state.frameBudget.direction === 'protegendo 60' &&
+  Model.state.frameBudget.learnedCeiling === null && Model.state.frameBudget.isolatedDropCount === 1,
+  'pico isolado desce protegendo 60 sem condenar o degrau');
+feedFrames(13617, 22500, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung >= 1 && Model.state.frameBudget.learnedCeiling === null,
+  'depois do pico isolado, varredura pode subir de novo');
+
+// Mudança relevante e nova sessão liberam nova varredura/prova.
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+feedFrames(0, 4517, 1000 / 60, 8);
+Model.recordFrameTime(55, 4600, 30);
+Model.noteFrameBudgetContextChange('contexto mudou no teste', 5000);
+ok(Model.state.frameBudget.learnedCeiling === null && Model.state.frameBudget.direction === 'medindo',
+  'mudança relevante limpa o teto aprendido da sessão');
+feedFrames(5017, 16017, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 1, 'após mudança relevante, varredura prova o degrau de novo');
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.learnedCeiling === null &&
+  Model.state.frameBudget.scanCount === 0,
+  'nova sessão nasce na régua baixa e pode varrer de novo');
+feedFrames(0, 4517, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 1, 'nova sessão sobe de novo quando a varredura acha folga');
+ok(modelJs.includes('provando degrau') && modelJs.includes('teto aprendido') &&
+  viewJs.includes('Varredura contínua de desempenho') && viewJs.includes('teto aprendido'),
+  'indicador discreto mostra varredura, prova e teto aprendido sem poluir o topo');
+
 
 
 // Vidas, derrota acolhedora e tentar de novo sem recalibrar.
@@ -667,9 +967,9 @@ ok(Model.state.wave1.arenaLives === 5 && Model.state.wave1.arenaTransition.recov
 // Performance agressiva: um quadro muito ruim já corta enfeite.
 lm = setup({ side: 'right', difficulty: 'normal' });
 Model.startWave1Game(W, H, 0);
-Model.recordFrameTime(48, 20000);
-ok(Model.state.adaptiveQuality.level >= 1 && Model.state.adaptiveQuality.canvasMaxWidth <= 1024,
-  'queda forte de FPS reduz qualidade imediatamente');
+Model.recordFrameTime(48, 20000, 30);
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.direction === 'protegendo 60',
+  'queda forte de FPS protege 60 imediatamente');
 ok(!viewJs.includes('Seta de velocidade') && !viewJs.includes('bannerText') && viewJs.includes('anel fino no ponto do contato'),
   'indicador de acerto é sutil, sem seta grande nem faixa duplicada');
 ok(indexHtml.includes('arenaOutcomeOverlay') && indexHtml.includes('btnArenaRetry') && indexHtml.includes('btnArenaFinish'),
@@ -702,7 +1002,10 @@ ok(controllerJs.includes('restartArenaJourney') && controllerJs.includes('arena_
     });
   }
   function fakeCanvas() {
-    return { width: W, height: H, style: {}, getContext: () => fakeCtx() };
+    return {
+      width: W, height: H, style: {}, getContext: () => fakeCtx(),
+      captureStream(fps) { return { source: this, fps }; }
+    };
   }
   const elements = { gameCanvas: fakeCanvas() };
   const viewContext = {
@@ -789,7 +1092,15 @@ ok(controllerJs.includes('restartArenaJourney') && controllerJs.includes('arena_
   // Cenário cacheado: segundo quadro reaproveita e continua vivo.
   ViewModel.state.wave1.phase = 'playing';
   ViewModel.state.wave1.arenaMapVisible = false;
+  View.resetArenaRenderStats();
   renderCycles('cenário cacheado', 'playing', fullLm, true, video, 20);
+  const renderStats = View.getArenaRenderStats();
+  ok(renderStats.backgroundFullDraws <= 1 && renderStats.backgroundPartialDraws > 0 &&
+    renderStats.backgroundPixelsRestored < 20 * W * H * 0.85,
+    'fundo estático não é copiado em tela cheia todo quadro');
+  const composedStream = View.getCanvasStream(24);
+  ok(composedStream && composedStream.fps === 24 && composedStream.source === elements.gameCanvas,
+    'gravação captura o canvas único composto com cenário, boneco e bolas');
 
   // Falha opcional de desenho é registrada e não mata os quadros seguintes.
   ViewModel.state.renderErrorCount = 0;

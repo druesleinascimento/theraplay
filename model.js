@@ -280,6 +280,10 @@ window.TheraModel = (function () {
     poseFps: 0,
     poseIntervalMs: 0,
     poseInterpolation: null,
+    // Geração leve de quadros: apresentação mira 60/s completando posições
+    // entre leituras reais do corpo. Quadro gerado nunca é leitura real.
+    frameGeneration: null,
+    frameBudget: null,
 
     lastWrongWarnTime: 0,
     wrongLimbBanner: null,
@@ -296,6 +300,8 @@ window.TheraModel = (function () {
     },
 
     ecoThrottle: false,
+    deviceProfile: null,
+    poseSmoothingMode: 'mediapipe',
     sessionStartedAt: 0,
     // Qualidade adaptativa: o jogo mede o tempo de quadro e simplifica
     // efeitos antes de encostar em bola, boneco ou rastreio.
@@ -328,6 +334,15 @@ window.TheraModel = (function () {
       aiInputRes: '320×180',
       aiLatencySamples: [],
       poseFpsSamples: [],
+      recentFrameMs: [],
+      recentPoseFps: [],
+      recentPresentedAt: [],
+      recentGeneratedAt: [],
+      presentedFrames: 0,
+      generatedFrames: 0,
+      profileLabel: 'Notebook',
+      poseModelLabel: 'Corpo completo',
+      recordingLabel: '30 fps',
       cameraFacingLabel: 'Frontal (Selfie)'
     },
 
@@ -551,8 +566,13 @@ window.TheraModel = (function () {
         const vis = curr.visibility !== undefined ? curr.visibility : 1;
         if (vis >= 0.38) {
           // Menos suavização pesada: a interpolação entre leituras cuida da
-          // continuidade; aqui preservamos resposta da mão ao gesto.
-          const alpha = (i >= 13 && i <= 28) ? 0.72 : 0.58;
+          // continuidade; aqui preservamos resposta da mão ao gesto. Quando
+          // o perfil leve desliga a suavização do MediaPipe, a nossa fica
+          // um pouco mais firme para não trocar atraso por tremedeira.
+          const localOnly = state.poseSmoothingMode === 'local';
+          const alpha = (i >= 13 && i <= 28)
+            ? (localOnly ? 0.62 : 0.72)
+            : (localOnly ? 0.50 : 0.58);
           prev.x += (curr.x - prev.x) * alpha;
           prev.y += (curr.y - prev.y) * alpha;
           prev.visibility = prev.visibility * 0.25 + vis * 0.75;
@@ -573,8 +593,10 @@ window.TheraModel = (function () {
       };
       copyPoseInto(interp.previous, state.smoothedLandmarks);
       copyPoseInto(interp.current, state.smoothedLandmarks);
+      copyPoseInto(interp.output, state.smoothedLandmarks);
       interp.previousAt = now;
       interp.currentAt = now;
+      interp.outputAt = now;
     } else {
       const interval = now - interp.currentAt;
       if (interval > 4 && interval < 1000) {
@@ -585,6 +607,10 @@ window.TheraModel = (function () {
         state.poseFps = Math.round(1000 / Math.max(1, interp.intervalMs));
         if (state.phase === 'playing' && state.perf.poseFpsSamples.length < 600) {
           state.perf.poseFpsSamples.push(state.poseFps);
+        }
+        state.perf.recentPoseFps.push(state.poseFps);
+        if (state.perf.recentPoseFps.length > 180) {
+          state.perf.recentPoseFps.splice(0, state.perf.recentPoseFps.length - 180);
         }
       }
       const oldPrevious = interp.previous;
@@ -606,26 +632,275 @@ window.TheraModel = (function () {
     const now = typeof nowArg === 'number' ? nowArg : performance.now();
     const elapsed = Math.max(0, now - interp.currentAt);
     const interval = Math.max(16, Math.min(100, interp.intervalMs || 33));
-    if (elapsed > 220 || !interp.previous || interp.previousAt === interp.currentAt) {
-      return copyPoseInto(interp.output, interp.current);
-    }
-    const predictMs = Math.min(elapsed, 52);
-    const amount = Math.min(1.15, predictMs / interval) * 0.72;
+    const presentedDt = Math.max(0, Math.min(50, now - (interp.outputAt || now)));
+    // Previsão curta: completa no máximo um intervalo de leitura e para
+    // quando a leitura fica velha. O limitador de passo abaixo impede
+    // teleporte/borracha quando a próxima leitura corrige a previsão.
+    const predictMs = elapsed > 220 ? 0 : Math.min(elapsed, interval, 52);
+    const amount = (predictMs / interval) * 0.90;
     for (let i = 0; i < interp.current.length; i++) {
-      const prev = interp.previous[i];
+      const prev = interp.previous[i] || interp.current[i];
       const curr = interp.current[i];
       const out = interp.output[i];
-      let dx = (curr.x - prev.x) * amount;
-      let dy = (curr.y - prev.y) * amount;
-      const maxStep = (i >= 13 && i <= 28) ? 0.045 : 0.030;
-      dx = Math.max(-maxStep, Math.min(maxStep, dx));
-      dy = Math.max(-maxStep, Math.min(maxStep, dy));
-      out.x = Math.max(0, Math.min(1, curr.x + dx));
-      out.y = Math.max(0, Math.min(1, curr.y + dy));
+      const maxPredict = (i >= 13 && i <= 28) ? 0.045 : 0.030;
+      let desiredX = curr.x + Math.max(-maxPredict, Math.min(maxPredict, (curr.x - prev.x) * amount));
+      let desiredY = curr.y + Math.max(-maxPredict, Math.min(maxPredict, (curr.y - prev.y) * amount));
+      desiredX = Math.max(0, Math.min(1, desiredX));
+      desiredY = Math.max(0, Math.min(1, desiredY));
+      if (presentedDt > 0 && interp.outputAt) {
+        const speedX = Math.abs(curr.x - prev.x) / interval;
+        const speedY = Math.abs(curr.y - prev.y) / interval;
+        const allowanceX = Math.min(0.09, Math.max(0.004, speedX * presentedDt * 1.45 + 0.0025));
+        const allowanceY = Math.min(0.09, Math.max(0.004, speedY * presentedDt * 1.45 + 0.0025));
+        out.x += Math.max(-allowanceX, Math.min(allowanceX, desiredX - out.x));
+        out.y += Math.max(-allowanceY, Math.min(allowanceY, desiredY - out.y));
+      } else {
+        out.x = desiredX;
+        out.y = desiredY;
+      }
       out.z = curr.z || 0;
       out.visibility = curr.visibility;
     }
+    interp.outputAt = now;
     return interp.output;
+  }
+
+  // -------------------------------------------------------------------
+  // Geração leve de quadros + escada de orçamento (meta: 60 fps)
+  // -------------------------------------------------------------------
+  // Régua toda para baixo primeiro: todo aparelho nasce no degrau 0.
+  // Durante toda a partida, varreduras curtas miram 60: com folga real
+  // sobe um pouquinho no visual e prova o degrau; se perder desempenho
+  // logo depois de subir, volta ao degrau seguro e aprende esse teto na
+  // sessão, sem ficar tentando o mesmo degrau a cada poucos segundos.
+  const PRESENTATION_TARGET_FPS = 60;
+  const PRESENTATION_FRAME_MS = 1000 / PRESENTATION_TARGET_FPS;
+  const FRAME_BUDGET_RUNGS = [
+    { rung: 0, label: 'Mínimo seguro', canvasScale: 0.62, effectsScale: 0, pipIntervalMs: 1000, aiInputWidth: 192, poseTargetFps: 18, recordFps: 20, recordBitrate: 1000000, hudIntervalMs: 1000, characterDetail: 'mínimo' },
+    { rung: 1, label: 'Leve', canvasScale: 0.72, effectsScale: 0, pipIntervalMs: 750, aiInputWidth: 224, poseTargetFps: 20, recordFps: 20, recordBitrate: 1200000, hudIntervalMs: 750, characterDetail: 'simples' },
+    { rung: 2, label: 'Equilibrado leve', canvasScale: 0.82, effectsScale: 0.08, pipIntervalMs: 500, aiInputWidth: 256, poseTargetFps: 22, recordFps: 24, recordBitrate: 1400000, hudIntervalMs: 500, characterDetail: 'simples' },
+    { rung: 3, label: 'Bonito contido', canvasScale: 0.92, effectsScale: 0.18, pipIntervalMs: 333, aiInputWidth: 288, poseTargetFps: 24, recordFps: 24, recordBitrate: 1800000, hudIntervalMs: 500, characterDetail: 'normal' },
+    { rung: 4, label: 'Completo', canvasScale: 1, effectsScale: 0.35, pipIntervalMs: 200, aiInputWidth: 320, poseTargetFps: 30, recordFps: 30, recordBitrate: 2500000, hudIntervalMs: 500, characterDetail: 'normal' }
+  ];
+  function frameBudgetCeilingFor(profile) {
+    const p = profile || state.deviceProfile || {};
+    if (typeof p.frameBudgetCeiling === 'number') return Math.max(0, Math.min(4, p.frameBudgetCeiling));
+    if (p.key === 'phone') return 2;
+    if (p.key === 'tablet' || p.key === 'notebook_light') return 3;
+    if (p.key === 'notebook_balanced') return 3;
+    return 4;
+  }
+  function effectiveFrameBudgetCeiling(budget) {
+    const deviceCeiling = typeof budget.deviceCeiling === 'number'
+      ? budget.deviceCeiling
+      : (typeof budget.ceiling === 'number' ? budget.ceiling : 4);
+    const learned = typeof budget.learnedCeiling === 'number'
+      ? budget.learnedCeiling
+      : deviceCeiling;
+    return Math.max(0, Math.min(deviceCeiling, learned));
+  }
+  function ensureFrameBudget(profile) {
+    const p = profile || state.deviceProfile || {};
+    if (!state.frameBudget || state.frameBudget.profileKey !== (p.key || 'notebook')) {
+      const deviceCeiling = frameBudgetCeilingFor(p);
+      state.frameBudget = {
+        profileKey: p.key || 'notebook',
+        rung: 0,
+        // ceiling é o teto efetivo da varredura; deviceCeiling é o teto
+        // máximo do aparelho e learnedCeiling é o que a sessão aprendeu.
+        ceiling: deviceCeiling,
+        deviceCeiling,
+        learnedCeiling: null,
+        safeRung: 0,
+        trialRung: null,
+        trialFromRung: null,
+        trialStartedAt: 0,
+        trialUntil: 0,
+        failedRungs: {},
+        lastFailedRung: null,
+        retryNotBefore: 0,
+        exceptionalSince: null,
+        scanCount: 0,
+        lastScanAt: null,
+        nextScanAt: null,
+        lastScanDecision: 'medindo',
+        isolatedDropCount: 0,
+        direction: 'medindo',
+        reason: 'nasceu no degrau mais leve; varredura contínua mirando 60',
+        stableSince: null,
+        lastChangeAt: 0,
+        protectUntil: 0,
+        overStreak: 0,
+        workMsAvg: 0,
+        frameMsAvg: PRESENTATION_FRAME_MS
+      };
+    } else {
+      const budget = state.frameBudget;
+      budget.deviceCeiling = frameBudgetCeilingFor(p);
+      if (typeof budget.learnedCeiling !== 'number') budget.learnedCeiling = null;
+      if (typeof budget.safeRung !== 'number') budget.safeRung = budget.rung || 0;
+      if (!budget.failedRungs) budget.failedRungs = {};
+      budget.ceiling = effectiveFrameBudgetCeiling(budget);
+      budget.rung = Math.min(budget.rung, budget.ceiling);
+    }
+    return state.frameBudget;
+  }
+  function resetFrameBudget(profile) {
+    // Nova sessão/perfil pode varrer de novo: o teto aprendido é só da
+    // sessão anterior e não condena o aparelho para sempre.
+    state.frameBudget = null;
+    return ensureFrameBudget(profile);
+  }
+  function noteFrameBudgetContextChange(reason, now) {
+    // Mudança relevante (nova calibração/sessão, troca de modo/perfil)
+    // libera uma nova prova do degrau reprovado, sem apagar a régua atual.
+    const budget = ensureFrameBudget();
+    const at = typeof now === 'number' ? now : performance.now();
+    budget.learnedCeiling = null;
+    budget.retryNotBefore = 0;
+    budget.exceptionalSince = null;
+    budget.trialRung = null;
+    budget.trialFromRung = null;
+    budget.trialUntil = 0;
+    budget.ceiling = effectiveFrameBudgetCeiling(budget);
+    budget.direction = 'medindo';
+    budget.reason = reason || 'contexto mudou; varredura pode provar degrau de novo';
+    budget.stableSince = null;
+    budget.lastChangeAt = at;
+    syncQualityFromBudget();
+    return budget;
+  }
+  function frameBudgetSettings(profile) {
+    const budget = ensureFrameBudget(profile);
+    return {
+      ...FRAME_BUDGET_RUNGS[budget.rung],
+      ceiling: budget.ceiling,
+      deviceCeiling: budget.deviceCeiling,
+      learnedCeiling: budget.learnedCeiling,
+      safeRung: budget.safeRung,
+      trialRung: budget.trialRung,
+      direction: budget.direction,
+      reason: budget.reason
+    };
+  }
+  function syncQualityFromBudget() {
+    const budget = ensureFrameBudget();
+    const settings = FRAME_BUDGET_RUNGS[budget.rung];
+    const q = state.adaptiveQuality || (state.adaptiveQuality = {});
+    const profile = state.deviceProfile || {};
+    const capW = profile.key === 'phone' ? 640 : (profile.key === 'tablet' || profile.key === 'notebook_light' ? 768 : 1024);
+    const capH = profile.key === 'phone' ? 400 : (profile.key === 'tablet' || profile.key === 'notebook_light' ? 480 : 640);
+    q.level = Math.max(0, Math.min(3, 3 - budget.rung));
+    q.label = settings.label;
+    q.effectsScale = settings.effectsScale;
+    q.pipIntervalMs = settings.pipIntervalMs;
+    q.canvasMaxWidth = Math.round(capW * settings.canvasScale);
+    q.canvasMaxHeight = Math.round(capH * settings.canvasScale);
+    q.floorLevel = 0;
+    q.profileKey = profile.key || 'notebook';
+    return q;
+  }
+  function setFrameBudgetRung(rung, now, direction, reason) {
+    const budget = ensureFrameBudget();
+    budget.ceiling = effectiveFrameBudgetCeiling(budget);
+    const next = Math.max(0, Math.min(budget.ceiling, rung | 0));
+    const changed = next !== budget.rung;
+    budget.rung = next;
+    budget.direction = direction;
+    budget.reason = reason;
+    budget.lastScanDecision = direction;
+    budget.stableSince = null;
+    budget.overStreak = 0;
+    if (changed) budget.lastChangeAt = now;
+    if (direction === 'protegendo 60') budget.protectUntil = now + 8000;
+    syncQualityFromBudget();
+    state.ecoThrottle = next <= 1;
+    if (next <= 1) state.perf.ecoActivated = true;
+    return changed;
+  }
+  function framePacingDecision(now, lastPresentedAt) {
+    const at = typeof now === 'number' ? now : performance.now();
+    const last = typeof lastPresentedAt === 'number' ? lastPresentedAt : 0;
+    if (!last) return { present: true, waitMs: 0, missedSlots: 0, targetFps: PRESENTATION_TARGET_FPS };
+    const elapsed = at - last;
+    // Telas de 90/120 Hz: não apresentar rajada acima da meta; esperar o
+    // próximo encaixe de 60. Atraso grande apresenta uma vez e realinha,
+    // sem tentar compensar com quadros colados.
+    if (elapsed < PRESENTATION_FRAME_MS - 1.5) {
+      return { present: false, waitMs: Math.max(0, PRESENTATION_FRAME_MS - elapsed), missedSlots: 0, targetFps: PRESENTATION_TARGET_FPS };
+    }
+    return {
+      present: true,
+      waitMs: 0,
+      missedSlots: Math.max(0, Math.floor(elapsed / PRESENTATION_FRAME_MS) - 1),
+      targetFps: PRESENTATION_TARGET_FPS
+    };
+  }
+  function ensureFrameGeneration() {
+    if (!state.frameGeneration) {
+      state.frameGeneration = {
+        targetFps: PRESENTATION_TARGET_FPS,
+        lastPresentedAt: 0,
+        lastPoseAtSeen: 0,
+        presented: 0,
+        generated: 0,
+        lastGenerated: false
+      };
+    }
+    return state.frameGeneration;
+  }
+  function recordPresentedFrame(nowArg, poseAtArg) {
+    const now = typeof nowArg === 'number' ? nowArg : performance.now();
+    const poseAt = typeof poseAtArg === 'number' ? poseAtArg : (state.lastAiUpdateTime || 0);
+    const gen = ensureFrameGeneration();
+    const generated = gen.presented > 0 && poseAt === gen.lastPoseAtSeen;
+    gen.presented += 1;
+    if (generated) gen.generated += 1;
+    gen.lastGenerated = generated;
+    gen.lastPresentedAt = now;
+    if (poseAt !== gen.lastPoseAtSeen) gen.lastPoseAtSeen = poseAt;
+    state.perf.presentedFrames = gen.presented;
+    state.perf.generatedFrames = gen.generated;
+    state.perf.recentPresentedAt.push(now);
+    if (generated) state.perf.recentGeneratedAt.push(now);
+    const cutoff = now - 1000;
+    while (state.perf.recentPresentedAt.length && state.perf.recentPresentedAt[0] <= cutoff) state.perf.recentPresentedAt.shift();
+    while (state.perf.recentGeneratedAt.length && state.perf.recentGeneratedAt[0] <= cutoff) state.perf.recentGeneratedAt.shift();
+    return getFrameGenerationSnapshot(now);
+  }
+  function getFrameGenerationSnapshot(nowArg) {
+    const now = typeof nowArg === 'number' ? nowArg : performance.now();
+    const gen = ensureFrameGeneration();
+    const cutoff = now - 1000;
+    const presentedFps = (state.perf.recentPresentedAt || []).filter(t => t > cutoff && t <= now).length;
+    const generatedFps = (state.perf.recentGeneratedAt || []).filter(t => t > cutoff && t <= now).length;
+    const budget = ensureFrameBudget();
+    return {
+      targetFps: PRESENTATION_TARGET_FPS,
+      presentedFps,
+      generatedFps,
+      presented: gen.presented,
+      generated: gen.generated,
+      lastGenerated: gen.lastGenerated,
+      budgetRung: budget.rung,
+      budgetCeiling: budget.ceiling,
+      budgetDeviceCeiling: budget.deviceCeiling,
+      budgetLearnedCeiling: budget.learnedCeiling,
+      budgetSafeRung: budget.safeRung,
+      budgetTrialRung: budget.trialRung,
+      budgetScanCount: budget.scanCount || 0,
+      budgetDirection: budget.direction,
+      budgetReason: budget.reason
+    };
+  }
+  function recordingSettingsFor(profile) {
+    const p = profile || currentDeviceProfile();
+    const settings = frameBudgetSettings(p);
+    return {
+      fps: Math.min(p.recordFps || 30, settings.recordFps),
+      bitrate: Math.min(p.recordBitrate || 2500000, settings.recordBitrate),
+      rung: settings.rung
+    };
   }
 
   function isPointVisible(landmarks, idx, minVis = 0.48) {
@@ -1265,11 +1540,9 @@ window.TheraModel = (function () {
     state.floatingTexts = [];
     state.ecoThrottle = false;
     state.sessionStartedAt = performance.now();
-    state.adaptiveQuality = {
-      level: 0, label: 'Completa', frameMsAvg: 16.7,
-      slowStreak: 0, fastStreak: 0, lastChangeAt: 0,
-      effectsScale: 0.35, pipIntervalMs: 200, canvasMaxWidth: 1024, canvasMaxHeight: 640
-    };
+    // O perfil do aparelho manda desde o primeiro quadro: celular/tablet
+    // já nascem leves, sem esperar segundos ruins para a adaptação agir.
+    applyDeviceProfile(state.deviceProfile || detectDeviceProfile({}), { initial: true });
     state.lowFpsStreak = 0;
     state.calibHoldStart = 0;
     state.calibAnchor = null;
@@ -1295,6 +1568,13 @@ window.TheraModel = (function () {
     state.perf.ecoActivated = false;
     state.perf.aiLatencySamples = [];
     state.perf.poseFpsSamples = [];
+    state.perf.recentFrameMs = [];
+    state.perf.recentPoseFps = [];
+    state.perf.recentPresentedAt = [];
+    state.perf.recentGeneratedAt = [];
+    state.perf.presentedFrames = 0;
+    state.perf.generatedFrames = 0;
+    state.frameGeneration = null;
     state.poseFps = 0;
     state.poseIntervalMs = 0;
     state.poseInterpolation = null;
@@ -1347,65 +1627,450 @@ window.TheraModel = (function () {
     }
   }
 
-  // Fluidez ganha de efeito: mesmo no nível completo a tela interna já
-  // nasce com teto moderado. Sob queda, cortamos primeiro enfeite, PiP e
-  // resolução futura — nunca rastreio, boneco ou regra do jogo.
+  // Perfil por aparelho: a revisão anterior melhorou no notebook, mas
+  // celular/tablet continuaram disputando câmera, rastreio, desenho e
+  // gravação. Aqui o aparelho fraco já nasce leve; o forte não é preso.
+  function deviceProfileBase(key, label, shortLabel, frameBudgetCeiling, extra = {}) {
+    return {
+      key,
+      label,
+      shortLabel,
+      // Todo mundo nasce na régua mais baixa: degrau 0 / Q3. O perfil só
+      // define até onde pode subir depois de provar folga.
+      initialQualityLevel: 3,
+      qualityFloor: 0,
+      frameBudgetCeiling,
+      stableWindowMs: 4000,
+      upCooldownMs: 5000,
+      // Varredura contínua: janela curta de decisão durante toda a
+      // partida, prova depois de subir e espera longa/progressiva se o
+      // degrau novo derrubar o desempenho.
+      scanIntervalMs: 500,
+      trialWindowMs: 3000,
+      learnedRetryBaseMs: 30000,
+      learnedRetryMaxMs: 120000,
+      exceptionalWindowMs: 12000,
+      lightweight: frameBudgetCeiling <= 2,
+      cameraWidth: 640,
+      cameraHeight: 360,
+      cameraFrameRate: 30,
+      aiInputWidth: 256,
+      aiInputMinWidth: 192,
+      poseTargetFps: 24,
+      poseMinYieldMs: 12,
+      modelComplexityArena: 0,
+      modelComplexityUpper: 1,
+      smoothLandmarksArena: false,
+      smoothLandmarksUpper: true,
+      recordFps: 24,
+      recordBitrate: 1400000,
+      ...extra
+    };
+  }
+  function detectDeviceProfile(env = {}) {
+    if (env && env.key && typeof env.initialQualityLevel === 'number') return { ...env };
+    const width = Number(env.width) || 1280;
+    const height = Number(env.height) || 800;
+    const shortest = Math.min(width, height);
+    const longest = Math.max(width, height);
+    const touch = Number(env.maxTouchPoints) > 0 || env.pointerCoarse === true;
+    const cores = Number(env.hardwareConcurrency) || 0;
+    const memory = Number(env.deviceMemory) || 0;
+    const manualLightweight = env.manualLightweight === true;
+    const qualityMode = env.qualityMode || state.qualityMode || 'hd';
+
+    let profile;
+    const strongTouchNotebook = touch && longest >= 1280 && shortest >= 700 &&
+      cores >= 8 && memory >= 8;
+    if (touch && !strongTouchNotebook && shortest < 600) {
+      profile = deviceProfileBase('phone', 'Celular leve', 'Celular', 2, { stableWindowMs: 4000, upCooldownMs: 5000 });
+    } else if (touch && !strongTouchNotebook) {
+      profile = deviceProfileBase('tablet', 'Tablet leve', 'Tablet', 3, {
+        stableWindowMs: 3500, upCooldownMs: 4500, recordBitrate: 1800000
+      });
+    } else if ((cores > 0 && cores <= 2) || (memory > 0 && memory <= 2)) {
+      profile = deviceProfileBase('notebook_light', 'Notebook leve', 'Notebook', 2, {
+        stableWindowMs: 3500, upCooldownMs: 4500, recordBitrate: 1400000
+      });
+    } else if ((cores > 0 && cores <= 4) || (memory > 0 && memory <= 4)) {
+      profile = deviceProfileBase('notebook_balanced', 'Notebook equilibrado', 'Notebook', 3, {
+        stableWindowMs: 2500, upCooldownMs: 3500, scanIntervalMs: 500, trialWindowMs: 2000,
+        aiInputWidth: 288, poseTargetFps: 24, poseMinYieldMs: 10,
+        recordFps: 24, recordBitrate: 1800000
+      });
+    } else {
+      profile = deviceProfileBase('notebook', 'Notebook', 'Notebook', 4, {
+        lightweight: false,
+        stableWindowMs: 1500, upCooldownMs: 2000, scanIntervalMs: 250, trialWindowMs: 1500,
+        aiInputWidth: 320, poseTargetFps: 30, poseMinYieldMs: 8,
+        recordFps: 30, recordBitrate: 2500000
+      });
+    }
+
+    if (manualLightweight) {
+      profile = {
+        ...profile,
+        key: profile.key.endsWith('_manual_light') ? profile.key : `${profile.key}_manual_light`,
+        label: profile.label.includes('leve manual') ? profile.label : `${profile.label} leve manual`,
+        initialQualityLevel: 3,
+        qualityFloor: 0,
+        frameBudgetCeiling: Math.min(2, profile.frameBudgetCeiling),
+        lightweight: true,
+        cameraWidth: 640,
+        cameraHeight: 360,
+        aiInputWidth: Math.min(256, profile.aiInputWidth),
+        aiInputMinWidth: 192,
+        poseTargetFps: Math.min(24, profile.poseTargetFps),
+        poseMinYieldMs: Math.max(12, profile.poseMinYieldMs),
+        modelComplexityArena: 0,
+        smoothLandmarksArena: false,
+        recordFps: Math.min(24, profile.recordFps),
+        recordBitrate: Math.min(1400000, profile.recordBitrate)
+      };
+    }
+    return profile;
+  }
+  function applyDeviceProfile(envOrProfile, options = {}) {
+    const profile = detectDeviceProfile(envOrProfile || {});
+    state.deviceProfile = profile;
+    state.perf.profileLabel = profile.label;
+    if (!options.preserveQuality || !state.frameBudget || state.frameBudget.profileKey !== profile.key) {
+      resetFrameBudget(profile);
+    } else {
+      ensureFrameBudget(profile);
+    }
+    syncQualityFromBudget();
+    const rec = recordingSettingsFor(profile);
+    state.perf.recordingLabel = `${rec.fps} fps`;
+    if (state.adaptiveQuality) {
+      state.adaptiveQuality.frameMsAvg = PRESENTATION_FRAME_MS;
+      state.adaptiveQuality.lastChangeAt = 0;
+    }
+    return profile;
+  }
+  function currentDeviceProfile() {
+    return state.deviceProfile || applyDeviceProfile({});
+  }
+  // Orçamento de leitura do corpo: mirar 24 leituras/s no celular/tablet
+  // (30 no notebook), sempre deixando respiro para o desenho. Se a leitura
+  // demorar muito, o alvo cai em vez de saturar o aparelho; a interpolação
+  // completa o movimento entre leituras.
+  function aiTargetFps(profile, aiLatencyMs, qualityLevel) {
+    const p = profile || currentDeviceProfile();
+    const settings = frameBudgetSettings(p);
+    let target = Math.min(p.poseTargetFps || 24, settings.poseTargetFps);
+    const latency = Number(aiLatencyMs) || 0;
+    if (latency > 65) target = Math.min(target, 18);
+    else if (latency > 48) target = Math.min(target, 20);
+    else if (latency > 38 && p.lightweight) target = Math.min(target, 22);
+    return Math.max(15, target);
+  }
+  function nextAiDelayMs(profile, sendMs, aiLatencyMs, qualityLevel) {
+    const p = profile || currentDeviceProfile();
+    const target = aiTargetFps(p, aiLatencyMs, qualityLevel);
+    const periodMs = 1000 / target;
+    const spent = Math.max(0, Number(sendMs) || 0);
+    const minYield = p.poseMinYieldMs || 10;
+    if (spent >= periodMs) return Math.max(minYield, Math.min(24, minYield + 6));
+    return Math.max(minYield, Math.round(periodMs - spent));
+  }
+  function aiInputWidthFor(profile, aiLatencyMs, qualityLevel) {
+    const p = profile || currentDeviceProfile();
+    const latency = Number(aiLatencyMs) || 0;
+    const settings = frameBudgetSettings(p);
+    let width = Math.min(p.aiInputWidth || 256, settings.aiInputWidth);
+    if (latency > 55) width = Math.min(width, p.aiInputMinWidth || 192);
+    return width;
+  }
+
+  // Q continua existindo como leitura rápida, mas quem manda é a escada
+  // de degraus: Q3 = degrau 0 (mais leve), Q0 = degrau alto.
   const ADAPTIVE_QUALITY_LEVELS = [
     { level: 0, label: 'Completa', effectsScale: 0.35, pipIntervalMs: 200, canvasMaxWidth: 1024, canvasMaxHeight: 640 },
     { level: 1, label: 'Equilibrada', effectsScale: 0.15, pipIntervalMs: 333, canvasMaxWidth: 896, canvasMaxHeight: 560 },
     { level: 2, label: 'Leve automática', effectsScale: 0, pipIntervalMs: 500, canvasMaxWidth: 768, canvasMaxHeight: 480 },
     { level: 3, label: 'Mínima automática', effectsScale: 0, pipIntervalMs: 1000, canvasMaxWidth: 640, canvasMaxHeight: 400 }
   ];
-  function applyAdaptiveQualityLevel(level, now) {
-    const q = state.adaptiveQuality || (state.adaptiveQuality = {});
-    const next = ADAPTIVE_QUALITY_LEVELS[Math.max(0, Math.min(3, level | 0))];
-    const changed = q.level !== next.level;
-    Object.assign(q, next);
-    q.slowStreak = 0;
-    q.fastStreak = 0;
-    if (changed) q.lastChangeAt = typeof now === 'number' ? now : performance.now();
-    if (next.level >= 2) {
-      state.ecoThrottle = true;
-      state.perf.ecoActivated = true;
-    }
-    return changed;
+  function applyAdaptiveQualityLevel(level, now, options = {}) {
+    const rung = Math.max(0, Math.min(3, 3 - (level | 0)));
+    return setFrameBudgetRung(rung, typeof now === 'number' ? now : performance.now(),
+      options.initial ? 'medindo' : 'estável', 'qualidade ajustada pela escada de 60 fps');
   }
   function adaptiveQualityLevel() {
-    return state.adaptiveQuality ? state.adaptiveQuality.level || 0 : 0;
+    syncQualityFromBudget();
+    return state.adaptiveQuality ? state.adaptiveQuality.level || 0 : 3;
   }
   function arenaEffectsScale() {
     if (waveCfg().lightweight) return 0;
-    const q = state.adaptiveQuality;
-    return q && typeof q.effectsScale === 'number' ? q.effectsScale : 1;
+    return frameBudgetSettings().effectsScale;
   }
-  // Mede quadro a quadro com média móvel curta. Queda percebida corta
-  // rápido (poucos quadros); voltar ao bonito exige folga longa, para não
-  // ficar oscilando. Nunca altera velocidade da bola, boneco ou rastreio.
-  function recordFrameTime(frameMs, now) {
+  // Varredura contínua com orçamento rígido de 16,7 ms e aprendizado:
+  // - janelas curtas e regulares durante toda a partida miram 60;
+  // - com folga real, sobe um pouquinho no visual e entra em prova;
+  // - se a prova derrubar o desempenho, volta ao degrau seguro anterior
+  //   e marca teto aprendido da sessão, com espera longa/progressiva;
+  // - pico isolado fora da prova desce/protege, mas não condena o degrau;
+  // - faixa do meio não muda nada, para não oscilar.
+  // Nunca altera velocidade da bola, vidas ou regra do jogo. Resolução
+  // interna que exige resize continua valendo só na próxima
+  // calibração/sessão; efeitos/detalhe/PiP/HUD seguros mudam na partida.
+  function frameBudgetScanDue(budget, profile, at) {
+    const interval = Math.max(100, profile.scanIntervalMs || 500);
+    if (typeof budget.nextScanAt !== 'number') {
+      budget.lastScanAt = at;
+      budget.nextScanAt = at + interval;
+      budget.scanCount = (budget.scanCount || 0) + 1;
+      return true;
+    }
+    if (at >= budget.nextScanAt) {
+      budget.lastScanAt = at;
+      // Grade fixa de varredura: avança pelos encaixes vencidos sem
+      // derivar alguns ms a cada janela e sem rajada de decisões.
+      do { budget.nextScanAt += interval; } while (budget.nextScanAt <= at);
+      budget.scanCount = (budget.scanCount || 0) + 1;
+      return true;
+    }
+    return false;
+  }
+  function completeFrameBudgetTrial(budget, at) {
+    if (typeof budget.trialRung !== 'number' || at <= (budget.trialUntil || 0)) return false;
+    budget.safeRung = Math.max(budget.safeRung || 0, budget.trialRung);
+    budget.trialRung = null;
+    budget.trialFromRung = null;
+    budget.trialStartedAt = 0;
+    budget.trialUntil = 0;
+    budget.direction = budget.rung >= budget.ceiling ? 'estável' : 'medindo';
+    budget.reason = budget.rung >= budget.ceiling
+      ? 'degrau provado; estável no teto seguro'
+      : 'degrau provado; varredura continua mirando 60';
+    budget.lastScanDecision = budget.direction;
+    return true;
+  }
+  function failFrameBudgetTrial(budget, profile, at) {
+    const failedRung = budget.trialRung;
+    const safeRung = Math.max(0, Math.min(failedRung - 1,
+      typeof budget.trialFromRung === 'number' ? budget.trialFromRung : budget.safeRung || 0));
+    budget.failedRungs = budget.failedRungs || {};
+    budget.failedRungs[failedRung] = (budget.failedRungs[failedRung] || 0) + 1;
+    const failures = budget.failedRungs[failedRung];
+    const baseWait = profile.learnedRetryBaseMs || 30000;
+    const maxWait = profile.learnedRetryMaxMs || 120000;
+    const waitMs = Math.min(maxWait, baseWait * Math.pow(2, failures - 1));
+    budget.learnedCeiling = safeRung;
+    budget.safeRung = safeRung;
+    budget.lastFailedRung = failedRung;
+    budget.retryNotBefore = at + waitMs;
+    budget.exceptionalSince = null;
+    budget.trialRung = null;
+    budget.trialFromRung = null;
+    budget.trialStartedAt = 0;
+    budget.trialUntil = 0;
+    budget.ceiling = effectiveFrameBudgetCeiling(budget);
+    setFrameBudgetRung(safeRung, at, 'teto aprendido',
+      `degrau ${failedRung} derrubou o desempenho na prova; voltou ao degrau seguro ${safeRung} e só tenta de novo após espera longa, folga excepcional sustentada, mudança relevante ou nova sessão`);
+    budget.protectUntil = at + 8000;
+    return true;
+  }
+  function recordFrameTime(frameMs, now, workMs) {
     if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 250) return state.adaptiveQuality;
-    const q = state.adaptiveQuality || (state.adaptiveQuality = { ...ADAPTIVE_QUALITY_LEVELS[0], frameMsAvg: 16.7, slowStreak: 0, fastStreak: 0, lastChangeAt: 0 });
     const at = typeof now === 'number' ? now : performance.now();
-    q.frameMsAvg = q.frameMsAvg * 0.78 + frameMs * 0.22;
-    const sinceChange = at - (q.lastChangeAt || 0);
-    const severe = frameMs > 34 || q.frameMsAvg > 27;
-    if (severe && q.level < 3 && sinceChange >= 220) {
-      applyAdaptiveQualityLevel(q.level + 1, at);
-      return q;
+    const profile = currentDeviceProfile();
+    const budget = ensureFrameBudget(profile);
+    const scanDue = frameBudgetScanDue(budget, profile, at);
+    const q = syncQualityFromBudget();
+    q.frameMsAvg = (q.frameMsAvg || PRESENTATION_FRAME_MS) * 0.78 + frameMs * 0.22;
+    budget.frameMsAvg = q.frameMsAvg;
+    if (Number.isFinite(workMs) && workMs >= 0) {
+      budget.workMsAvg = budget.workMsAvg ? budget.workMsAvg * 0.78 + workMs * 0.22 : workMs;
     }
-    if (sinceChange < 300) return q;
-    if (q.frameMsAvg > 20.5) {
-      q.slowStreak = (q.slowStreak || 0) + 1;
-      q.fastStreak = 0;
-      if (q.slowStreak >= 4 && q.level < 3) applyAdaptiveQualityLevel(q.level + 1, at);
-    } else if (q.frameMsAvg < 14.5 && q.level > 0 && sinceChange >= 4000) {
-      q.fastStreak = (q.fastStreak || 0) + 1;
-      q.slowStreak = 0;
-      if (q.fastStreak >= 420) applyAdaptiveQualityLevel(q.level - 1, at);
+    state.perf.recentFrameMs.push(frameMs);
+    if (state.perf.recentFrameMs.length > 180) {
+      state.perf.recentFrameMs.splice(0, state.perf.recentFrameMs.length - 180);
+    }
+
+    completeFrameBudgetTrial(budget, at);
+    const trialActive = typeof budget.trialRung === 'number' && budget.rung === budget.trialRung;
+    const severe = frameMs >= 34 || q.frameMsAvg >= 27 || budget.workMsAvg >= 22;
+    const over = frameMs > 20.5 || q.frameMsAvg > 18.5 || budget.workMsAvg > 15.5;
+    if (severe || over) {
+      budget.overStreak = (budget.overStreak || 0) + 1;
+      budget.stableSince = null;
+      budget.exceptionalSince = null;
+      if (severe || budget.overStreak >= 2) {
+        if (trialActive) {
+          // Perdeu desempenho logo depois de subir: não é pico qualquer.
+          // Volta ao seguro anterior e aprende o teto desta sessão.
+          failFrameBudgetTrial(budget, profile, at);
+        } else {
+          const drop = severe && (frameMs >= 50 || q.frameMsAvg >= 34) ? 2 : 1;
+          const isolated = severe && budget.overStreak === 1;
+          if (isolated) budget.isolatedDropCount = (budget.isolatedDropCount || 0) + 1;
+          const nextRung = Math.max(0, budget.rung - drop);
+          budget.safeRung = Math.min(budget.safeRung || 0, nextRung);
+          setFrameBudgetRung(nextRung, at, 'protegendo 60',
+            isolated
+              ? 'pico isolado estourou o orçamento; desceu para proteger 60 sem condenar o degrau'
+              : 'quadros acima do orçamento de 60 fps; desceu para proteger 60');
+        }
+      } else if (trialActive) {
+        budget.direction = 'provando degrau';
+        budget.reason = `provando degrau ${budget.trialRung}; quadro acima do orçamento, observando a prova`;
+        budget.lastScanDecision = budget.direction;
+        budget.protectUntil = Math.max(budget.protectUntil || 0, at + 2000);
+      } else {
+        budget.direction = 'protegendo 60';
+        budget.reason = 'quadro acima do orçamento; observando antes de descer';
+        budget.lastScanDecision = budget.direction;
+        budget.protectUntil = Math.max(budget.protectUntil || 0, at + 2000);
+      }
+      return syncQualityFromBudget();
+    }
+
+    budget.overStreak = 0;
+    const hasHeadroom = q.frameMsAvg <= 17.4 && frameMs <= 19.5 &&
+      budget.workMsAvg > 0 && budget.workMsAvg <= 10.5;
+    const exceptionalHeadroom = q.frameMsAvg <= 17.0 && frameMs <= 18.5 &&
+      budget.workMsAvg > 0 && budget.workMsAvg <= 6.5;
+    if (exceptionalHeadroom) {
+      if (typeof budget.exceptionalSince !== 'number') budget.exceptionalSince = at;
     } else {
-      q.slowStreak = 0;
-      if (q.frameMsAvg >= 14.5) q.fastStreak = 0;
+      budget.exceptionalSince = null;
     }
-    return q;
+
+    if (!hasHeadroom) {
+      // Faixa de histerese: nem sobe nem desce. Sem folga comprovada,
+      // a janela de subida recomeça, mas a varredura continua.
+      budget.stableSince = null;
+      if (trialActive) {
+        budget.direction = 'provando degrau';
+        budget.reason = `provando degrau ${budget.trialRung}; ainda sem folga para nova subida`;
+      } else if (typeof budget.learnedCeiling === 'number' && budget.rung >= budget.learnedCeiling) {
+        budget.direction = 'teto aprendido';
+        budget.reason = `teto aprendido no degrau ${budget.learnedCeiling}; varredura segue sem repetir o degrau reprovado`;
+      } else if (at >= (budget.protectUntil || 0)) {
+        budget.direction = budget.rung >= budget.ceiling ? 'estável' : 'medindo';
+        budget.reason = budget.rung >= budget.ceiling
+          ? 'no teto seguro deste aparelho; varredura continua'
+          : 'sem folga suficiente para subir; varredura continua';
+      }
+      budget.lastScanDecision = budget.direction;
+      return syncQualityFromBudget();
+    }
+
+    if (typeof budget.stableSince !== 'number') budget.stableSince = at;
+    const stableWindowMs = profile.stableWindowMs || 4000;
+    const upCooldownMs = profile.upCooldownMs || 5000;
+    const sinceChange = budget.lastChangeAt ? at - budget.lastChangeAt : Infinity;
+
+    // Teto aprendido só reabre depois da espera longa/progressiva ou de
+    // folga excepcional sustentada. Isso evita o vai-e-volta visual de
+    // tentar o mesmo degrau a cada poucos segundos.
+    if (typeof budget.learnedCeiling === 'number' && scanDue) {
+      const exceptionalWindowMs = profile.exceptionalWindowMs || 12000;
+      const exceptionalSustained = typeof budget.exceptionalSince === 'number' &&
+        at - budget.exceptionalSince >= exceptionalWindowMs;
+      if (at >= (budget.retryNotBefore || 0) || exceptionalSustained) {
+        const reopenedByExceptional = exceptionalSustained && at < (budget.retryNotBefore || 0);
+        budget.learnedCeiling = null;
+        budget.retryNotBefore = 0;
+        budget.ceiling = effectiveFrameBudgetCeiling(budget);
+        budget.direction = 'medindo';
+        budget.reason = reopenedByExceptional
+          ? 'folga excepcional sustentada; varredura pode provar o degrau de novo'
+          : 'espera do teto aprendido terminou; varredura pode provar o degrau de novo';
+        budget.lastScanDecision = budget.direction;
+      }
+    }
+
+    const learnedBlocksRise = typeof budget.learnedCeiling === 'number' &&
+      budget.rung >= budget.learnedCeiling;
+    if (scanDue && !trialActive && !learnedBlocksRise &&
+        budget.rung < budget.ceiling &&
+        at - budget.stableSince >= stableWindowMs &&
+        sinceChange >= upCooldownMs &&
+        at >= (budget.protectUntil || 0)) {
+      const fromRung = budget.rung;
+      const nextRung = fromRung + 1;
+      setFrameBudgetRung(nextRung, at, 'subindo',
+        'varredura achou folga real; subiu um pouquinho no visual e vai provar o degrau');
+      budget.safeRung = Math.max(0, Math.min(budget.safeRung || 0, fromRung));
+      budget.trialRung = nextRung;
+      budget.trialFromRung = fromRung;
+      budget.trialStartedAt = at;
+      budget.trialUntil = at + (profile.trialWindowMs || 3000);
+      // A janela estável recomeça na prova: nova subida só depois de
+      // provar este degrau, cumprir a espera e achar folga de novo.
+      budget.stableSince = at;
+    } else if (trialActive) {
+      // O quadro da subida mostra “subindo”; os seguintes mostram a prova.
+      if (at > (budget.trialStartedAt || 0)) {
+        budget.direction = 'provando degrau';
+        budget.reason = `provando degrau ${budget.trialRung}; se perder desempenho, volta ao degrau seguro ${budget.trialFromRung}`;
+        budget.lastScanDecision = budget.direction;
+      }
+    } else if (learnedBlocksRise) {
+      budget.direction = 'teto aprendido';
+      budget.reason = `teto aprendido no degrau ${budget.learnedCeiling}; aguardando espera longa ou folga excepcional sustentada`;
+      budget.lastScanDecision = budget.direction;
+    } else if (at >= (budget.protectUntil || 0)) {
+      budget.direction = budget.rung >= budget.ceiling ? 'estável' : 'medindo';
+      budget.reason = budget.rung >= budget.ceiling
+        ? 'estável no teto seguro; varredura continua mirando 60'
+        : 'varredura com folga; aguardando janela para subir um pouquinho';
+      budget.lastScanDecision = budget.direction;
+    }
+    return syncQualityFromBudget();
+  }
+
+  function percentile(values, ratio) {
+    if (!values.length) return 0;
+    const sorted = [...values].sort((a, b) => a - b);
+    const idx = Math.max(0, Math.min(sorted.length - 1, Math.floor(ratio * sorted.length)));
+    return sorted[idx];
+  }
+  function getPerfSnapshot() {
+    const frameMs = state.perf.recentFrameMs || [];
+    const pose = state.perf.recentPoseFps || [];
+    const avgFrameMs = frameMs.length
+      ? frameMs.reduce((a, b) => a + b, 0) / frameMs.length
+      : 0;
+    const drawAvg = avgFrameMs ? Math.round(1000 / avgFrameMs) : (state.currentFps || 0);
+    const drawMin = frameMs.length ? Math.round(1000 / Math.max(1, percentile(frameMs, 0.95))) : drawAvg;
+    const poseAvg = pose.length
+      ? Math.round(pose.reduce((a, b) => a + b, 0) / pose.length)
+      : (state.poseFps || 0);
+    const poseMin = pose.length ? Math.round(percentile(pose, 0.05)) : poseAvg;
+    const profile = currentDeviceProfile();
+    const generation = getFrameGenerationSnapshot();
+    const budget = ensureFrameBudget(profile);
+    return {
+      drawAvg,
+      drawMin,
+      poseAvg,
+      poseMin,
+      presentedFps: generation.presentedFps,
+      generatedFps: generation.generatedFps,
+      generatedFrames: generation.generated,
+      budgetRung: budget.rung,
+      budgetCeiling: budget.ceiling,
+      budgetDeviceCeiling: budget.deviceCeiling,
+      budgetLearnedCeiling: budget.learnedCeiling,
+      budgetSafeRung: budget.safeRung,
+      budgetTrialRung: budget.trialRung,
+      budgetScanCount: budget.scanCount || 0,
+      budgetDirection: budget.direction,
+      budgetReason: budget.reason,
+      frameWorkMsAvg: Math.round((budget.workMsAvg || 0) * 10) / 10,
+      profileKey: profile.key,
+      profileLabel: profile.label,
+      profileShortLabel: profile.shortLabel,
+      qualityLevel: adaptiveQualityLevel(),
+      qualityLabel: state.adaptiveQuality ? state.adaptiveQuality.label : 'Completa',
+      cameraRes: state.perf.actualCameraRes,
+      aiInputRes: state.perf.aiInputRes,
+      poseModelLabel: state.perf.poseModelLabel,
+      recordingLabel: state.perf.recordingLabel
+    };
   }
 
   function getPerfSummary() {
@@ -1421,10 +2086,11 @@ window.TheraModel = (function () {
     const avgAiMs = state.perf.aiLatencySamples.length > 0
       ? Math.round(state.perf.aiLatencySamples.reduce((a, b) => a + b, 0) / state.perf.aiLatencySamples.length)
       : 0;
+    const snapshot = getPerfSnapshot();
 
-    const statusLabel = (avgFps >= 45 && !state.perf.ecoActivated)
-      ? 'Fluido (Sem Downgrade)'
-      : (avgFps >= 28 ? 'Estável (Moderado)' : 'Sobrecarga Detectada');
+    const statusLabel = avgFps >= 57
+      ? 'Perto da meta de 60 fps'
+      : (avgFps >= 45 ? 'Abaixo da meta de 60 fps' : 'Sobrecarga / protegendo 60');
 
     const logText = [
       'REGISTRO TÉCNICO DE DESEMPENHO — THERAPLAY',
@@ -1433,7 +2099,16 @@ window.TheraModel = (function () {
       `FPS Médio: ${avgFps} FPS (Mín: ${minFps} | Máx: ${maxFps})`,
       `Quedas < 30 FPS: ${state.perf.frameDropsBelow30}s | Quedas < 24 FPS: ${state.perf.frameDropsBelow24}s`,
       `Downgrade / Modo Eco Ativado: ${state.perf.ecoActivated ? 'SIM' : 'NÃO'}`,
+      `Perfil do Aparelho: ${snapshot.profileLabel}`,
       `Qualidade Adaptativa: ${state.adaptiveQuality ? state.adaptiveQuality.label : 'Completa'} (nível ${adaptiveQualityLevel()})`,
+      `Meta de Apresentação: 60 fps (geração leve completa posições entre leituras)`,
+      `Desenho Apresentado Recente: média ${snapshot.drawAvg} fps | mínimo recente ${snapshot.drawMin} fps`,
+      `Corpo Real Recente: média ${snapshot.poseAvg} leituras/s | mínimo recente ${snapshot.poseMin} leituras/s`,
+      `Quadros Gerados/Completados: ${snapshot.generatedFps}/s recentes | ${snapshot.generatedFrames} na sessão (não são leituras reais do corpo)`,
+      `Varredura de Desempenho: degrau ${snapshot.budgetRung}/${snapshot.budgetCeiling} (teto do aparelho ${snapshot.budgetDeviceCeiling}${typeof snapshot.budgetLearnedCeiling === 'number' ? `, teto aprendido ${snapshot.budgetLearnedCeiling}` : ''}) • ${snapshot.budgetDirection} • ${snapshot.budgetScanCount} varreduras • ${snapshot.budgetReason}`,
+      `Trabalho Médio do Quadro: ${snapshot.frameWorkMsAvg} ms (orçamento 16,7 ms)`,
+      `Modelo do Corpo: ${snapshot.poseModelLabel}`,
+      `Gravação Configurada: ${snapshot.recordingLabel}`,
       `Gravação de Vídeo: ${state.recordedVideo.url ? `Ativa (${state.recordedVideo.ext.toUpperCase()} • ${state.recordedVideo.sizeMb} MB)` : 'Desativada'}`,
       `Qualidade Configurada: ${state.perf.configuredQuality}`,
       `Câmera Utilizada: ${state.perf.cameraFacingLabel}`,
@@ -1455,6 +2130,27 @@ window.TheraModel = (function () {
       adaptiveQualityLevel: adaptiveQualityLevel(),
       adaptiveQualityLabel: state.adaptiveQuality ? state.adaptiveQuality.label : 'Completa',
       poseFps: avgPoseFps,
+      drawAvg: snapshot.drawAvg,
+      drawMin: snapshot.drawMin,
+      poseAvg: snapshot.poseAvg,
+      poseMin: snapshot.poseMin,
+      presentedFps: snapshot.presentedFps,
+      generatedFps: snapshot.generatedFps,
+      generatedFrames: snapshot.generatedFrames,
+      budgetRung: snapshot.budgetRung,
+      budgetCeiling: snapshot.budgetCeiling,
+      budgetDeviceCeiling: snapshot.budgetDeviceCeiling,
+      budgetLearnedCeiling: snapshot.budgetLearnedCeiling,
+      budgetSafeRung: snapshot.budgetSafeRung,
+      budgetTrialRung: snapshot.budgetTrialRung,
+      budgetScanCount: snapshot.budgetScanCount,
+      budgetDirection: snapshot.budgetDirection,
+      budgetReason: snapshot.budgetReason,
+      frameWorkMsAvg: snapshot.frameWorkMsAvg,
+      profileKey: snapshot.profileKey,
+      profileLabel: snapshot.profileLabel,
+      poseModelLabel: snapshot.poseModelLabel,
+      recordingLabel: snapshot.recordingLabel,
       configuredQuality: state.perf.configuredQuality,
       cameraFacingLabel: state.perf.cameraFacingLabel,
       actualCameraRes: state.perf.actualCameraRes,
@@ -1645,7 +2341,7 @@ window.TheraModel = (function () {
     return universal;
   }
   function isLightweightMode() {
-    return !!(waveCfg().lightweight || state.ecoThrottle || adaptiveQualityLevel() >= 2);
+    return !!(waveCfg().lightweight || ensureFrameBudget().rung < 3);
   }
   function setWavePrompt(prompt, label, progress) {
     if (!state.wave1) return;
@@ -2731,7 +3427,7 @@ window.TheraModel = (function () {
     g.arenaImpactRings.push({ x, y, bornAt: now, kind: kind || 'rebound' });
     if (g.arenaImpactRings.length > 4) g.arenaImpactRings.splice(0, g.arenaImpactRings.length - 4);
   }
-  function updateArenaBallsStep(hands, canvasW, canvasH, now, events, landmarks) {
+  function updateArenaBallsStep(hands, canvasW, canvasH, now, events, landmarks, visualHands) {
     const g = state.wave1;
     const fragmentDt = Math.max(0, Math.min(0.05, (now - (typeof g.arenaLastUpdateAt === 'number' ? g.arenaLastUpdateAt : now)) / 1000));
     if (Array.isArray(g.arenaFragments) && g.arenaFragments.length) {
@@ -2771,7 +3467,7 @@ window.TheraModel = (function () {
       return;
     }
 
-    if (!g.arenaInSubstep || g.arenaSubstepIndex === 0) updateArenaHandFeedback(hands, now);
+    if (!g.arenaInSubstep || g.arenaSubstepIndex === 0) updateArenaHandFeedback(visualHands || hands, now);
 
     // NÃO TRAVA: enquadramento/mãos viram aviso pequeno lateral. A bola
     // continua vindo; se ninguém rebater, ela passa pelo boneco sem acerto
@@ -2943,8 +3639,15 @@ window.TheraModel = (function () {
   // em vez de um salto. O desenho pode variar; a física anda por tempo real.
   function updateArenaBalls(hands, canvasW, canvasH, now, events, landmarks) {
     const g = state.wave1;
+    // Contato usa a melhor leitura real (hands/landmarks). A mão gerada
+    // só alimenta velocidade/direção visual, sem inventar acerto.
+    let visualHands = hands;
+    if (state.poseInterpolation && landmarks === state.smoothedLandmarks &&
+        now - (state.poseInterpolation.currentAt || 0) <= 220) {
+      visualHands = getArenaHands(getInterpolatedLandmarks(now), canvasW, canvasH);
+    }
     if (!g || g.phase !== 'playing' || typeof g.arenaLastUpdateAt !== 'number') {
-      updateArenaBallsStep(hands, canvasW, canvasH, now, events, landmarks);
+      updateArenaBallsStep(hands, canvasW, canvasH, now, events, landmarks, visualHands);
       return;
     }
     const elapsed = Math.max(0, Math.min(120, now - g.arenaLastUpdateAt));
@@ -2955,7 +3658,7 @@ window.TheraModel = (function () {
     try {
       for (let i = 1; i <= steps; i++) {
         g.arenaSubstepIndex = i - 1;
-        updateArenaBallsStep(hands, canvasW, canvasH, startAt + (elapsed * i / steps), events, landmarks);
+        updateArenaBallsStep(hands, canvasW, canvasH, startAt + (elapsed * i / steps), events, landmarks, visualHands);
         if (g.phase !== 'playing') break;
       }
     } finally {
@@ -3850,6 +4553,22 @@ ${posturalBlock}`;
     resetSessionState,
     recordFpsSample,
     recordFrameTime,
+    detectDeviceProfile,
+    applyDeviceProfile,
+    currentDeviceProfile,
+    aiTargetFps,
+    nextAiDelayMs,
+    aiInputWidthFor,
+    PRESENTATION_TARGET_FPS,
+    FRAME_BUDGET_RUNGS,
+    framePacingDecision,
+    recordPresentedFrame,
+    getFrameGenerationSnapshot,
+    frameBudgetSettings,
+    resetFrameBudget,
+    noteFrameBudgetContextChange,
+    recordingSettingsFor,
+    getPerfSnapshot,
     getArenaProgress,
     recordAiLatency,
     getPerfSummary,

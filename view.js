@@ -11,11 +11,13 @@ window.TheraView = (function () {
   }
   let audioCtx = null;
   let arenaScenarioCache = { key: '', canvas: null };
+  let arenaDirtyRects = [];
+  let arenaRenderStats = { backgroundFullDraws: 0, backgroundPartialDraws: 0, backgroundPixelsRestored: 0 };
   let arenaPipCache = { canvas: null, lastAt: 0, w: 0, h: 0, mirror: null };
   const arenaSpriteCache = new Map();
   function arenaLightweight(st) {
-    return !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle ||
-      (st.adaptiveQuality && st.adaptiveQuality.level >= 2);
+    const rung = st.frameBudget ? st.frameBudget.rung || 0 : 0;
+    return !!(st.therapistConfig && st.therapistConfig.lightweight) || rung < 3;
   }
   function arenaAdaptiveLevel(st) {
     return st.adaptiveQuality ? st.adaptiveQuality.level || 0 : 0;
@@ -289,7 +291,10 @@ window.TheraView = (function () {
     }
     const qualLbl = document.getElementById('lblQualityMode');
     if (qualLbl) {
-      qualLbl.textContent = state.qualityMode === 'hd' ? 'HD Nítido (720p)' : 'Equilibrado (480p)';
+      const profile = state.deviceProfile;
+      qualLbl.textContent = profile
+        ? `${profile.label} • degrau 0/${profile.frameBudgetCeiling} • meta 60 fps (${profile.cameraWidth}×${profile.cameraHeight})`
+        : 'Degrau 0 • meta 60 fps';
     }
     const recChk = document.getElementById('chkRecordSession');
     if (recChk) {
@@ -458,13 +463,47 @@ window.TheraView = (function () {
       const livesWrap = hudElement('hudLivesWrap');
       if (livesWrap) livesWrap.classList.add('hidden');
     }
-    setHudText('hudFps', state.currentFps);
-    setHudText('hudPoseFps', state.poseFps ? state.poseFps : '--');
-    const ecoBadge = hudElement('hudEcoBadge');
-    const adaptiveLevel = arenaAdaptiveLevel(state);
-    if (ecoBadge) {
-      ecoBadge.classList.toggle('hidden', !isArena && !(state.ecoThrottle || adaptiveLevel > 0));
-      ecoBadge.textContent = isArena ? `Q${adaptiveLevel}` : (adaptiveLevel > 0 ? `FLUÍDO ${adaptiveLevel}` : 'ECO');
+    // Indicador de desempenho raro (degrau baixo = 1x/s): número legível
+    // para print, sem transformar o HUD em custo de quadro.
+    const perfNow = performance.now();
+    const budget = state.frameBudget || { rung: 0, ceiling: 4, direction: 'medindo', reason: '' };
+    const hudIntervalMs = budget.rung <= 0 ? 1000 : (budget.rung === 1 ? 750 : 500);
+    if (!updateSessionHud.lastPerfAt || perfNow - updateSessionHud.lastPerfAt >= hudIntervalMs) {
+      updateSessionHud.lastPerfAt = perfNow;
+      const frameMs = (state.perf && state.perf.recentFrameMs) || [];
+      const poseSamples = (state.perf && state.perf.recentPoseFps) || [];
+      const percentile = (values, ratio) => {
+        if (!values.length) return 0;
+        const sorted = [...values].sort((a, b) => a - b);
+        return sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor(ratio * sorted.length)))];
+      };
+      const drawAvg = frameMs.length
+        ? Math.round(1000 / (frameMs.reduce((a, b) => a + b, 0) / frameMs.length))
+        : state.currentFps;
+      const drawMin = frameMs.length ? Math.round(1000 / Math.max(1, percentile(frameMs, 0.95))) : drawAvg;
+      const poseAvg = poseSamples.length
+        ? Math.round(poseSamples.reduce((a, b) => a + b, 0) / poseSamples.length)
+        : state.poseFps;
+      const poseMin = poseSamples.length ? Math.round(percentile(poseSamples, 0.05)) : poseAvg;
+      setHudText('hudFps', drawAvg ? `${drawAvg}↓${drawMin}` : '--');
+      setHudText('hudPoseFps', poseAvg ? `${poseAvg}↓${poseMin}` : '--');
+      const recentGenerated = (state.perf && state.perf.recentGeneratedAt) || [];
+      const generatedFps = recentGenerated.filter(t => t > perfNow - 1000 && t <= perfNow).length;
+      setHudText('hudGeneratedFps', String(generatedFps));
+      const profile = state.deviceProfile || {};
+      const adaptiveLevel = arenaAdaptiveLevel(state);
+      setHudText('hudProfile', profile.shortLabel || 'Notebook');
+      const ecoBadge = hudElement('hudEcoBadge');
+      if (ecoBadge) {
+        ecoBadge.classList.toggle('hidden', !isArena && !(state.ecoThrottle || adaptiveLevel > 0));
+        ecoBadge.textContent = isArena
+          ? `D${budget.rung}/${budget.ceiling} ${budget.direction}`
+          : (adaptiveLevel > 0 ? `FLUÍDO ${adaptiveLevel}` : 'ECO');
+      }
+      const statusRow = hudElement('hudStatusRow');
+      if (statusRow) {
+        statusRow.title = `Meta 60 fps • Varredura contínua de desempenho (${budget.scanCount || 0} varreduras) • Desenho apresentado média↓mínimo • Corpo real média↓mínimo • Gerados/completados por segundo (não são leituras reais) • ${profile.label || 'Notebook'} • Degrau ${budget.rung}/${budget.ceiling}${typeof budget.learnedCeiling === 'number' ? ` (teto aprendido; aparelho até ${budget.deviceCeiling})` : ''} ${budget.direction}: ${budget.reason || ''} • Q${adaptiveLevel} • Câmera ${state.perf ? state.perf.actualCameraRes : '--'} • Entrada ${state.perf ? state.perf.aiInputRes : '--'} • ${state.perf ? state.perf.poseModelLabel : ''} • Gravação ${state.perf ? state.perf.recordingLabel : ''}`;
+      }
     }
     const recBadge = hudElement('hudRecBadge');
     if (recBadge) recBadge.classList.toggle('hidden', !state.isRecording);
@@ -533,8 +572,16 @@ window.TheraView = (function () {
     // Teto de resolução adaptativo. Durante a gravação o tamanho não
     // muda (proteção do vídeo); o novo teto vale na próxima calibração.
     const quality = model.state && model.state.adaptiveQuality ? model.state.adaptiveQuality : {};
-    const maxCanvasWidth = quality.canvasMaxWidth || 1024;
-    const maxCanvasHeight = quality.canvasMaxHeight || 640;
+    const profile = model.state && model.state.deviceProfile ? model.state.deviceProfile : {};
+    const profileCap = profile.key === 'phone'
+      ? { w: 640, h: 400 }
+      : ((profile.key === 'tablet' || profile.key === 'notebook_light') ? { w: 768, h: 480 } : { w: 1024, h: 640 });
+    // Régua para baixo: degrau 0 usa 62% do teto do aparelho. Subir de
+    // degrau não redimensiona no meio da partida/gravação; vale na
+    // próxima calibração/sessão, quando resizeCanvas é chamado de novo.
+    const rungScale = [0.62, 0.72, 0.82, 0.92, 1][model.state.frameBudget ? model.state.frameBudget.rung || 0 : 0];
+    const maxCanvasWidth = Math.min(quality.canvasMaxWidth || 1024, Math.round(profileCap.w * rungScale));
+    const maxCanvasHeight = Math.min(quality.canvasMaxHeight || 640, Math.round(profileCap.h * rungScale));
     const scale = Math.min(1, maxCanvasWidth / Math.max(1, w), maxCanvasHeight / Math.max(1, h));
     canvasEl.width = Math.max(384, Math.floor(w * scale));
     canvasEl.height = Math.max(216, Math.floor(h * scale));
@@ -1371,7 +1418,136 @@ window.TheraView = (function () {
     ctx.restore();
   }
 
-  function drawArenaScenario(st, w, h) {
+  function clampArenaRect(rect, w, h) {
+    const x = Math.max(0, Math.floor(rect.x));
+    const y = Math.max(0, Math.floor(rect.y));
+    const right = Math.min(w, Math.ceil(rect.x + rect.w));
+    const bottom = Math.min(h, Math.ceil(rect.y + rect.h));
+    if (right <= x || bottom <= y) return null;
+    return { x, y, w: right - x, h: bottom - y };
+  }
+  function addArenaRect(list, x, y, w, h, canvasW, canvasH, pad = 0) {
+    const rect = clampArenaRect({ x: x - pad, y: y - pad, w: w + pad * 2, h: h + pad * 2 }, canvasW, canvasH);
+    if (rect) list.push(rect);
+  }
+  function arenaRectArea(rect) { return rect.w * rect.h; }
+  function mergeArenaRects(rects) {
+    const merged = [];
+    rects.forEach(rect => {
+      let current = { ...rect };
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (let i = 0; i < merged.length; i++) {
+          const other = merged[i];
+          const overlap = current.x <= other.x + other.w + 8 && other.x <= current.x + current.w + 8 &&
+            current.y <= other.y + other.h + 8 && other.y <= current.y + current.h + 8;
+          if (!overlap) continue;
+          const x = Math.min(current.x, other.x);
+          const y = Math.min(current.y, other.y);
+          const box = {
+            x,
+            y,
+            w: Math.max(current.x + current.w, other.x + other.w) - x,
+            h: Math.max(current.y + current.h, other.y + other.h) - y
+          };
+          if (arenaRectArea(box) <= (arenaRectArea(current) + arenaRectArea(other)) * 1.18) {
+            merged.splice(i, 1);
+            current = box;
+            changed = true;
+            break;
+          }
+        }
+      }
+      merged.push(current);
+    });
+    return merged;
+  }
+  // Fundo estático sem cópia cheia todo quadro: restauramos só os pedaços
+  // onde boneco, bolas, alvos, avisos ou marca d'água estavam. O canvas
+  // continua único, então a gravação mostra cenário+personagem+bolas.
+  function currentArenaDirtyRects(model, landmarks, w, h, avatarOverride) {
+    const st = model.state;
+    const g = st.wave1;
+    if (g && g.phase === 'phase_clear') return [{ x: 0, y: 0, w, h }];
+    const rects = [];
+    const unit = Math.max(18, Math.min(w, h) * 0.052);
+    if (st.phase === 'calibrating') {
+      addArenaRect(rects, w * 0.07 - 6, h * 0.05 - 6, w * 0.86 + 12, 12, w, h);
+      addArenaRect(rects, w * 0.07 - 6, h * 0.95 - 6, w * 0.86 + 12, 12, w, h);
+      addArenaRect(rects, w * 0.07 - 6, h * 0.05, 12, h * 0.90, w, h);
+      addArenaRect(rects, w * 0.93 - 6, h * 0.05, 12, h * 0.90, w, h);
+      addArenaRect(rects, w - 170, h - 110, 170, 110, w, h);
+    }
+    if (g && Array.isArray(g.arenaBlocks)) {
+      g.arenaBlocks.forEach(block => {
+        addArenaRect(rects, block.x - (block.w || 44) / 2, block.y - (block.h || 34) / 2,
+          block.w || 44, block.h || 34, w, h, 8);
+      });
+    }
+    if (g && Array.isArray(g.arenaBalls)) {
+      g.arenaBalls.forEach(ball => {
+        if (ball.state === 'waiting') return;
+        const ballR = (ball.r || 24) + 30;
+        addArenaRect(rects, ball.x - ballR, ball.y - ballR - 28, ballR * 2, ballR * 2 + 28, w, h);
+        if (typeof ball.interceptX === 'number') {
+          const ringR = Math.max(24, (ball.interceptR || ball.r + 22) * 0.82) + 8;
+          addArenaRect(rects, ball.interceptX - ringR, ball.interceptY - ringR, ringR * 2, ringR * 2, w, h);
+        }
+        if (typeof ball.returnAimX === 'number') {
+          const x = Math.min(ball.x, ball.returnAimX) - 12;
+          const y = Math.min(ball.y, ball.returnAimY || ball.y) - 12;
+          addArenaRect(rects, x, y,
+            Math.abs(ball.returnAimX - ball.x) + 24,
+            Math.abs((ball.returnAimY || ball.y) - ball.y) + 24, w, h);
+        }
+      });
+    }
+    try {
+      const avatar = avatarOverride || model.getArenaAvatar(landmarks, w, h);
+      const points = Object.values(avatar.points || {}).filter(Boolean);
+      if (points.length) {
+        const xs = points.map(point => point.x);
+        const ys = points.map(point => point.y);
+        const pad = unit * 1.15 + 10;
+        addArenaRect(rects, Math.min(...xs) - pad, Math.min(...ys) - pad,
+          Math.max(...xs) - Math.min(...xs) + pad * 2,
+          Math.max(...ys) - Math.min(...ys) + pad * 2, w, h);
+      } else {
+        addArenaRect(rects, w * 0.32, h * 0.16, w * 0.36, h * 0.78, w, h);
+      }
+    } catch (e) {
+      addArenaRect(rects, w * 0.18, h * 0.12, w * 0.64, h * 0.86, w, h);
+    }
+    if (g && Array.isArray(g.arenaFragments)) {
+      g.arenaFragments.forEach(fragment => addArenaRect(rects, fragment.x - 12, fragment.y - 12, 24, 24, w, h));
+    }
+    if (g && Array.isArray(g.arenaImpactRings)) {
+      g.arenaImpactRings.forEach(ring => addArenaRect(rects, ring.x - 42, ring.y - 42, 84, 84, w, h));
+    }
+    (st.particles || []).forEach(point => addArenaRect(rects, point.x - 10, point.y - 10, 20, 20, w, h));
+    (st.shockwaves || []).forEach(sw => addArenaRect(rects, sw.x - sw.r - 8, sw.y - sw.r - 8, sw.r * 2 + 16, sw.r * 2 + 16, w, h));
+    (st.floatingTexts || []).forEach(ft => addArenaRect(rects, ft.x - 70, ft.y - 24, 140, 48, w, h));
+    const warningText = (g && g.arenaFramingWarning) ||
+      (st.wrongLimbBanner && performance.now() < st.wrongLimbBanner.until ? st.wrongLimbBanner.text : '') ||
+      st.livePostureWarning || '';
+    if (warningText) addArenaRect(rects, 0, h - 124, 270, 124, w, h);
+    if (st.isRecording) addArenaRect(rects, 0, h - 48, w, 48, w, h);
+    if (st.renderErrorCount) addArenaRect(rects, w - 360, h - 116, 360, 116, w, h);
+    if (st.therapistConfig && st.therapistConfig.showCameraPip) {
+      addArenaRect(rects, w - 170, h - 110, 170, 110, w, h);
+    }
+    return mergeArenaRects(rects);
+  }
+  function getArenaRenderStats() {
+    return { ...arenaRenderStats, dirtyRectCount: arenaDirtyRects.length };
+  }
+  function resetArenaRenderStats() {
+    arenaRenderStats = { backgroundFullDraws: 0, backgroundPartialDraws: 0, backgroundPixelsRestored: 0 };
+    return getArenaRenderStats();
+  }
+
+  function drawArenaScenario(st, w, h, dirtyRects, forceFull) {
     // Fluidez primeiro: o corredor é desenhado uma vez e reaproveitado
     // como imagem pronta. A cada quadro só boneco, bolas e HUD se movem;
     // nada de motor 3D pesado nem biblioteca nova nesta etapa.
@@ -1388,6 +1564,10 @@ window.TheraView = (function () {
         if (!ctx) throw new Error('canvas do cenário indisponível');
         drawArenaScenarioScene(st, w, h);
         arenaScenarioCache = { key, canvas: cacheCanvas };
+        arenaRenderStats.backgroundFullDraws += 1;
+        arenaRenderStats.backgroundPixelsRestored += w * h;
+        arenaDirtyRects = [];
+        return;
       } catch (err) {
         // Nunca deixar ctx apontando para o cache: isso fazia os quadros
         // seguintes desenharem fora da tela e a calibração parecia morta.
@@ -1400,7 +1580,19 @@ window.TheraView = (function () {
         ctx = mainCtx;
       }
     }
-    ctx.drawImage(arenaScenarioCache.canvas, 0, 0);
+    if (forceFull || !dirtyRects) {
+      ctx.drawImage(arenaScenarioCache.canvas, 0, 0);
+      arenaRenderStats.backgroundFullDraws += 1;
+      arenaRenderStats.backgroundPixelsRestored += w * h;
+      return;
+    }
+    dirtyRects.forEach(rect => {
+      ctx.drawImage(arenaScenarioCache.canvas,
+        rect.x, rect.y, rect.w, rect.h,
+        rect.x, rect.y, rect.w, rect.h);
+      arenaRenderStats.backgroundPartialDraws += 1;
+      arenaRenderStats.backgroundPixelsRestored += rect.w * rect.h;
+    });
   }
 
   function drawArenaCapsule(a, b, width, color) {
@@ -1419,22 +1611,25 @@ window.TheraView = (function () {
   // formas chapadas reaproveitáveis: cabeça oval, pescoço, tronco com
   // ombros/cintura/quadril, braços e pernas arredondados. Sem gradiente,
   // sombra cara ou polígono duro por quadro; mãos ficam opacas no feedback.
-  function drawArenaAvatar(model, landmarks, w, h) {
+  function drawArenaAvatar(model, landmarks, w, h, avatarOverride) {
     const st = model.state;
+    const lightweight = arenaLightweight(st);
     const palette = arenaPalette(st);
-    const avatar = model.getArenaAvatar(landmarks, w, h);
+    const avatar = avatarOverride || model.getArenaAvatar(landmarks, w, h);
     const pts = avatar.points;
     const unit = Math.max(18, Math.min(w, h) * 0.052);
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    const shadowCenter = pts.pelvis || { x: w / 2, y: h * 0.62 };
-    ctx.globalAlpha = 0.24;
-    ctx.fillStyle = '#020617';
-    ctx.beginPath();
-    ctx.ellipse(shadowCenter.x, avatar.box.floorY + unit * 0.28, unit * 2.0, unit * 0.38, 0, 0, Math.PI * 2);
-    ctx.fill();
+    if (!lightweight) {
+      const shadowCenter = pts.pelvis || { x: w / 2, y: h * 0.62 };
+      ctx.globalAlpha = 0.24;
+      ctx.fillStyle = '#020617';
+      ctx.beginPath();
+      ctx.ellipse(shadowCenter.x, avatar.box.floorY + unit * 0.28, unit * 2.0, unit * 0.38, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.globalAlpha = avatar.opacity || 0.86;
 
     if (!avatar.hasBody) {
@@ -1462,15 +1657,19 @@ window.TheraView = (function () {
     drawArenaCapsule(pts.leftKnee, pts.leftAnkle, legW * 0.78, palette.skin);
     drawArenaCapsule(pts.rightHip, pts.rightKnee, legW, palette.jerseyDark);
     drawArenaCapsule(pts.rightKnee, pts.rightAnkle, legW * 0.78, palette.skin);
-    drawArenaJoint(pts.leftKnee, unit * 0.30, palette.skin);
-    drawArenaJoint(pts.rightKnee, unit * 0.30, palette.skin);
+    if (!lightweight) {
+      drawArenaJoint(pts.leftKnee, unit * 0.30, palette.skin);
+      drawArenaJoint(pts.rightKnee, unit * 0.30, palette.skin);
+    }
     [[pts.leftAnkle, pts.leftFoot], [pts.rightAnkle, pts.rightFoot]].forEach(([ankle, foot]) => {
       const p = foot || ankle;
       if (!p) return;
       ctx.fillStyle = '#f8fafc';
       ctx.beginPath(); ctx.ellipse(p.x, p.y, unit * 0.55, unit * 0.27, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = palette.accent;
-      ctx.beginPath(); ctx.ellipse(p.x, p.y + unit * 0.13, unit * 0.55, unit * 0.12, 0, 0, Math.PI); ctx.fill();
+      if (!lightweight) {
+        ctx.fillStyle = palette.accent;
+        ctx.beginPath(); ctx.ellipse(p.x, p.y + unit * 0.13, unit * 0.55, unit * 0.12, 0, 0, Math.PI); ctx.fill();
+      }
     });
 
     // Tronco humano de costas: ombros largos, cintura mais estreita e
@@ -1489,16 +1688,18 @@ window.TheraView = (function () {
       ctx.closePath();
       ctx.fillStyle = palette.jersey;
       ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-      ctx.stroke();
-      // Faixa simples nas costas, sem número/texto caro por quadro.
-      ctx.strokeStyle = 'rgba(255,255,255,0.72)';
-      ctx.lineWidth = Math.max(3, unit * 0.16);
-      ctx.beginPath();
-      ctx.moveTo(waistLeftX, waistY);
-      ctx.quadraticCurveTo(pts.pelvis.x, waistY + unit * 0.18, waistRightX, waistY);
-      ctx.stroke();
+      if (!lightweight) {
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.stroke();
+        // Faixa simples nas costas, sem número/texto caro por quadro.
+        ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+        ctx.lineWidth = Math.max(3, unit * 0.16);
+        ctx.beginPath();
+        ctx.moveTo(waistLeftX, waistY);
+        ctx.quadraticCurveTo(pts.pelvis.x, waistY + unit * 0.18, waistRightX, waistY);
+        ctx.stroke();
+      }
     } else {
       drawArenaCapsule(pts.neck, pts.pelvis, unit * 1.0, palette.jersey);
     }
@@ -1518,10 +1719,12 @@ window.TheraView = (function () {
     drawArenaCapsule(pts.leftElbow, pts.leftWrist, limbW * 0.80, palette.skin);
     drawArenaCapsule(pts.rightShoulder, pts.rightElbow, limbW, palette.jersey);
     drawArenaCapsule(pts.rightElbow, pts.rightWrist, limbW * 0.80, palette.skin);
-    drawArenaJoint(pts.leftShoulder, unit * 0.34, palette.jersey);
-    drawArenaJoint(pts.rightShoulder, unit * 0.34, palette.jersey);
-    drawArenaJoint(pts.leftElbow, unit * 0.27, palette.skin);
-    drawArenaJoint(pts.rightElbow, unit * 0.27, palette.skin);
+    if (!lightweight) {
+      drawArenaJoint(pts.leftShoulder, unit * 0.34, palette.jersey);
+      drawArenaJoint(pts.rightShoulder, unit * 0.34, palette.jersey);
+      drawArenaJoint(pts.leftElbow, unit * 0.27, palette.skin);
+      drawArenaJoint(pts.rightElbow, unit * 0.27, palette.skin);
+    }
 
     // Cabeça oval de costas com cabelo e faixa; sem rosto nem gradiente.
     if (pts.head) {
@@ -1529,16 +1732,20 @@ window.TheraView = (function () {
       const headRy = unit * 0.80;
       ctx.beginPath(); ctx.ellipse(pts.head.x, pts.head.y, headRx, headRy, 0, 0, Math.PI * 2);
       ctx.fillStyle = palette.skin; ctx.fill();
-      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.62)'; ctx.stroke();
+      if (!lightweight) {
+        ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.62)'; ctx.stroke();
+      }
       ctx.beginPath();
       ctx.ellipse(pts.head.x, pts.head.y - headRy * 0.22, headRx * 0.92, headRy * 0.72, 0, Math.PI, Math.PI * 2);
       ctx.quadraticCurveTo(pts.head.x, pts.head.y + headRy * 0.18, pts.head.x - headRx * 0.92, pts.head.y - headRy * 0.22);
       ctx.closePath();
       ctx.fillStyle = '#1f2937'; ctx.fill();
-      ctx.fillStyle = palette.accent;
-      ctx.beginPath();
-      ctx.roundRect(pts.head.x - headRx * 0.92, pts.head.y - headRy * 0.38, headRx * 1.84, Math.max(5, headRy * 0.24), 4);
-      ctx.fill();
+      if (!lightweight) {
+        ctx.fillStyle = palette.accent;
+        ctx.beginPath();
+        ctx.roundRect(pts.head.x - headRx * 0.92, pts.head.y - headRy * 0.38, headRx * 1.84, Math.max(5, headRy * 0.24), 4);
+        ctx.fill();
+      }
     }
     ctx.restore();
     drawArenaHandFeedback(model, landmarks, avatar);
@@ -1819,15 +2026,17 @@ window.TheraView = (function () {
           ctx.arc(ball.interceptX, ball.interceptY, ringR, 0, Math.PI * 2);
           ctx.strokeStyle = inWindow ? 'rgba(250,204,21,0.72)' : 'rgba(255,255,255,0.34)';
           ctx.lineWidth = inWindow ? 2.5 : 1.5;
-          ctx.setLineDash(inWindow ? [] : [6, 7]);
+          if (!lightweight && !inWindow) ctx.setLineDash([6, 7]);
           ctx.stroke();
           ctx.setLineDash([]);
         }
         // Sombra simples e bola pré-desenhada: longe clara/apagada, perto
         // escura/saturada; rebatida levemente transparente até o alvo.
-        ctx.globalAlpha = visual.alpha * 0.28;
-        ctx.fillStyle = '#020617';
-        ctx.beginPath(); ctx.ellipse(ball.x, ball.y + ball.r * 0.92, ball.r * 0.62, ball.r * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+        if (!lightweight) {
+          ctx.globalAlpha = visual.alpha * 0.28;
+          ctx.fillStyle = '#020617';
+          ctx.beginPath(); ctx.ellipse(ball.x, ball.y + ball.r * 0.92, ball.r * 0.62, ball.r * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+        }
         const impact = ball.impactUntil && performance.now() < ball.impactUntil;
         const shadeLevel = Math.max(0, Math.min(4, Math.round((visual.shade || 0) * 4)));
         const sprite = arenaBallSprite(palette.ball, !!ball.golden, shadeLevel);
@@ -2000,13 +2209,24 @@ window.TheraView = (function () {
     const dr = st.drawRect;
 
     const isArenaScene = st.focusMode === 'arena_balls' && st.segmentMode === 'full_body';
+    const landmarks = st.phase === 'playing' && isArenaScene && typeof model.getInterpolatedLandmarks === 'function'
+      ? model.getInterpolatedLandmarks(performance.now())
+      : st.smoothedLandmarks;
     if (isArenaScene) {
       // Arena é cena de jogo: corredor + boneco em escala menor. A câmera
       // real sai de cena e fica só numa janelinha discreta para o
       // terapeuta só se ele ligar a opção; por padrão a gravação mostra
       // cenário + boneco, sem telinha da câmera roubando quadro.
-      safeDraw(model, 'cenário', () => drawArenaScenario(st, w, h));
+      // Fundo estático: restaura só onde o quadro anterior desenhou.
+      var arenaAvatarForFrame = null;
+      try { arenaAvatarForFrame = model.getArenaAvatar(personDetected ? landmarks : null, w, h); } catch (e) {}
+      const dirtyRects = currentArenaDirtyRects(model, personDetected ? landmarks : null, w, h, arenaAvatarForFrame);
+      const restoreRects = arenaDirtyRects.length ? arenaDirtyRects : dirtyRects;
+      const forceFull = !!(st.wave1 && st.wave1.phase === 'phase_clear');
+      safeDraw(model, 'cenário', () => drawArenaScenario(st, w, h, restoreRects, forceFull));
+      arenaDirtyRects = dirtyRects;
     } else if (videoEl.readyState >= 2) {
+      arenaDirtyRects = [];
       ctx.save();
       if (st.mirror) {
         ctx.translate(w, 0);
@@ -2023,10 +2243,6 @@ window.TheraView = (function () {
       ctx.fillRect(0, 0, w, h);
     }
 
-    const landmarks = st.phase === 'playing' && isArenaScene && typeof model.getInterpolatedLandmarks === 'function'
-      ? model.getInterpolatedLandmarks(performance.now())
-      : st.smoothedLandmarks;
-
     if (st.phase === 'calibrating') {
       if (st.segmentMode === 'full_body') {
         ctx.save();
@@ -2038,7 +2254,7 @@ window.TheraView = (function () {
         ctx.restore();
 
         if (st.focusMode === 'arena_balls') {
-          safeDraw(model, 'boneco calibração', () => drawArenaAvatar(model, personDetected ? landmarks : null, w, h));
+          safeDraw(model, 'boneco calibração', () => drawArenaAvatar(model, personDetected ? landmarks : null, w, h, arenaAvatarForFrame));
           safeDraw(model, 'PiP calibração', () => drawArenaCameraPip(videoEl, st, w, h));
         } else if (personDetected) {
           safeDraw(model, 'esqueleto calibração', () => drawBasicFullBodySkeleton(model, landmarks));
@@ -2055,7 +2271,7 @@ window.TheraView = (function () {
 
     if (st.segmentMode === 'full_body' && st.focusMode === 'arena_balls') {
       safeDraw(model, 'blocos', () => drawArenaGame(st, w, h, { balls: false, banner: false }));
-      safeDraw(model, 'boneco', () => drawArenaAvatar(model, personDetected ? landmarks : null, w, h));
+      safeDraw(model, 'boneco', () => drawArenaAvatar(model, personDetected ? landmarks : null, w, h, arenaAvatarForFrame));
       safeDraw(model, 'bolas', () => drawArenaGame(st, w, h, { blocks: false }));
       if (st.therapistConfig && st.therapistConfig.showCameraPip) {
         safeDraw(model, 'PiP opcional', () => drawArenaCameraPip(videoEl, st, w, h));
@@ -2149,6 +2365,11 @@ window.TheraView = (function () {
     }
 
     const effectDt = Math.max(0.35, Math.min(2.2, (st.renderDtMs || 16.7) / 16.7));
+    if (arenaLightweight(st)) {
+      // Perfil leve: sem partículas/ondas; só o +1 discreto continua.
+      st.shockwaves.length = 0;
+      st.particles.length = 0;
+    }
     let shockWrite = 0;
     for (let i = 0; i < st.shockwaves.length; i++) {
       if (st.shockwaves[i].alpha > 0.05) st.shockwaves[shockWrite++] = st.shockwaves[i];
@@ -2461,6 +2682,8 @@ window.TheraView = (function () {
     getCanvasDimensions,
     getCanvasStream,
     renderArenaFrame,
+    getArenaRenderStats,
+    resetArenaRenderStats,
     updateArenaOutcome,
     renderReportScreen,
     renderPerfModal,
