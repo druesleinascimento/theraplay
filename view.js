@@ -149,7 +149,6 @@ window.TheraView = (function () {
         // todos os ambientes entram na sequência por pontuação.
         const stars = model.state.adventure ? model.state.adventure.arenaStars || 0 : 0;
         const currentMapIndex = model.state.adventure ? model.state.adventure.arenaMapIndex || 0 : 0;
-        const cycle = model.state.adventure ? model.state.adventure.arenaCycle || 1 : 1;
         const presentation = model.state.therapistConfig && model.state.therapistConfig.presentation;
         const sky = presentation === 'kids'
           ? 'linear-gradient(180deg,#7dd3fc 0%,#bae6fd 42%,#86efac 43%,#22c55e 100%)'
@@ -165,17 +164,17 @@ window.TheraView = (function () {
             : 'border-white bg-cyan-500 text-white';
           return `<button type="button" data-focus="arena_balls"
             class="adventure-world absolute -translate-x-1/2 -translate-y-1/2 text-center cursor-pointer"
-            style="left:${c.x * 100}%;top:${c.y * 100}%;width:19%;min-width:64px" aria-label="Mapa ${world.number}. ${world.name} — meta de 10 pontos">
+            style="left:${c.x * 100}%;top:${c.y * 100}%;width:19%;min-width:64px" aria-label="Mapa ${world.number}. ${world.name} — meta de ${world.goal} pontos">
             <span class="mx-auto flex h-11 w-11 sm:h-14 sm:w-14 items-center justify-center rounded-full border-[3px] text-xl sm:text-2xl ${nodeCls}">${world.icon}</span>
             <span class="mt-1 block rounded-lg bg-slate-950/78 px-1 py-0.5 text-[9px] sm:text-[10px] font-black leading-tight text-white">${world.number}. ${world.name}</span>
-            <span class="block text-[8px] font-black uppercase tracking-wide text-amber-200">${active ? '▶ Você está aqui' : '10 pontos'}</span>
+            <span class="block text-[8px] font-black uppercase tracking-wide text-amber-200">${active ? '▶ Você está aqui' : `${world.goal} pontos`}</span>
           </button>`;
         };
         mapEl.innerHTML = `
           <div class="relative overflow-hidden rounded-3xl border-2 border-cyan-300/50 shadow-xl" style="height:218px;background:${sky}">
             <div class="absolute left-3 top-2.5 z-10 rounded-2xl bg-slate-950/78 px-3 py-1.5">
               <strong class="block text-[11px] font-black uppercase tracking-wider text-cyan-200">Mapa da aventura</strong>
-              <span class="block text-[10px] font-bold text-white">10 pontos por mapa • sem tempo${cycle > 1 ? ` • Volta ${cycle}` : ''}</span>
+              <span class="block text-[10px] font-bold text-white">Jornada finita: 100 pontos • 5 vidas • sem tempo</span>
             </div>
             <div class="absolute right-3 top-2.5 z-10 rounded-full bg-slate-950/78 px-3 py-1.5 text-sm font-black text-amber-300" aria-label="Estrelas da Arena">${'★'.repeat(stars)}${'☆'.repeat(Math.max(0, 3 - stars))}</div>
             <div class="absolute rounded-full bg-white/85" style="left:6%;top:12%;width:74px;height:22px"></div>
@@ -343,6 +342,8 @@ window.TheraView = (function () {
   function setArenaHudMode(mode) {
     const calHud = document.getElementById('calibrationHud');
     const sesHud = document.getElementById('sessionHud');
+    const outcome = document.getElementById('arenaOutcomeOverlay');
+    if (outcome && mode !== 'playing') outcome.classList.add('hidden');
     if (mode === 'calibrating') {
       calHud.classList.remove('hidden');
       sesHud.classList.add('hidden');
@@ -409,39 +410,67 @@ window.TheraView = (function () {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
+  let hudEls = null;
+  function hudElement(id) {
+    if (!hudEls) hudEls = {};
+    if (!hudEls[id]) hudEls[id] = document.getElementById(id);
+    return hudEls[id];
+  }
+  function setHudText(id, text) {
+    const el = hudElement(id);
+    const value = String(text);
+    if (el && el.textContent !== value) el.textContent = value;
+    return el;
+  }
   function updateSessionHud(state) {
     const isArena = state.focusMode === 'arena_balls';
-    const timerLabel = document.getElementById('hudTimerLabel');
-    const scoreLabel = document.getElementById('hudScoreLabel');
+    const timerLabel = hudElement('hudTimerLabel');
+    const scoreLabel = hudElement('hudScoreLabel');
+    const mapWrap = hudElement('hudMapWrap');
+    const promptBox = hudElement('hudPromptBox');
     if (isArena) {
       const g = state.wave1 || {};
+      const mapNames = ['Arena das Bolas', 'Tanque Azul', 'Rio Vivo', 'Trilha do Reflexo', 'Estação Orbital'];
+      const mapIndex = Math.max(0, Math.min(4, g.arenaMapIndex || 0));
       const points = g.arenaMapPoints || 0;
-      const goal = g.arenaMapGoal || 10;
-      if (timerLabel) timerLabel.textContent = 'Pontos do mapa';
-      if (scoreLabel) scoreLabel.textContent = 'Total';
-      document.getElementById('hudTimer').textContent = `${points}/${goal}`;
+      const goal = g.arenaMapGoal || [10, 15, 20, 25, 30][mapIndex];
+      const lives = Math.max(0, Math.min(5, typeof g.arenaLives === 'number' ? g.arenaLives : 5));
+      if (timerLabel) timerLabel.textContent = 'Pontos';
+      if (scoreLabel) scoreLabel.textContent = 'Jornada';
+      setHudText('hudTimer', `${points}/${goal}`);
+      setHudText('hudScore', `${Math.min(100, state.score || 0)}/100`);
+      setHudText('hudMap', `Mapa ${mapIndex + 1} • ${mapNames[mapIndex]}`);
+      if (mapWrap) mapWrap.classList.remove('hidden');
+      if (promptBox) promptBox.classList.add('hidden');
+      const livesWrap = hudElement('hudLivesWrap');
+      if (livesWrap) livesWrap.classList.remove('hidden');
+      const livesEl = setHudText('hudLives', '❤️'.repeat(lives) + '♡'.repeat(5 - lives));
+      if (livesEl) livesEl.setAttribute('aria-label', `${lives} de 5 vidas`);
     } else {
       if (timerLabel) timerLabel.textContent = 'Tempo';
       if (scoreLabel) scoreLabel.textContent = 'Acertos';
-      document.getElementById('hudTimer').textContent = formatTime(state.remainingSec);
+      setHudText('hudTimer', formatTime(state.remainingSec));
+      setHudText('hudScore', state.score);
+      if (mapWrap) mapWrap.classList.add('hidden');
+      const livesWrap = hudElement('hudLivesWrap');
+      if (livesWrap) livesWrap.classList.add('hidden');
     }
-    document.getElementById('hudScore').textContent = state.score;
-    document.getElementById('hudFps').textContent = state.currentFps;
-    const ecoBadge = document.getElementById('hudEcoBadge');
+    setHudText('hudFps', state.currentFps);
+    const ecoBadge = hudElement('hudEcoBadge');
     const adaptiveLevel = arenaAdaptiveLevel(state);
-    ecoBadge.classList.toggle('hidden', !(state.ecoThrottle || adaptiveLevel > 0));
-    ecoBadge.textContent = adaptiveLevel > 0 ? `FLUÍDO ${adaptiveLevel}` : 'ECO';
-
-    const recBadge = document.getElementById('hudRecBadge');
-    if (recBadge) {
-      recBadge.classList.toggle('hidden', !state.isRecording);
+    if (ecoBadge) {
+      ecoBadge.classList.toggle('hidden', !(state.ecoThrottle || adaptiveLevel > 0));
+      if (adaptiveLevel > 0) ecoBadge.textContent = `FLUÍDO ${adaptiveLevel}`;
+      else ecoBadge.textContent = 'ECO';
     }
+    const recBadge = hudElement('hudRecBadge');
+    if (recBadge) recBadge.classList.toggle('hidden', !state.isRecording);
 
-    const limbBadge = document.getElementById('hudLimbBadge');
-    const promptEl = document.getElementById('hudPrompt');
-
+    const limbBadge = hudElement('hudLimbBadge');
+    const promptEl = hudElement('hudPrompt');
     if (state.segmentMode === 'full_body' && state.focusMode !== 'arena_balls' && state.zoneChallenge) {
       const zc = state.zoneChallenge;
+      if (promptBox) promptBox.classList.remove('hidden');
       if (promptEl) promptEl.textContent = zc.promptText;
       if (limbBadge) {
         limbBadge.textContent = zc.safeSide === 'left' ? 'ZONA: ESQUERDA' : 'ZONA: DIREITA';
@@ -451,11 +480,8 @@ window.TheraView = (function () {
       }
       return;
     }
-
-    const promptBox = document.getElementById('hudPromptBox');
-    if (promptBox) {
-      promptBox.classList.toggle('hidden', state.focusMode === 'arena_balls');
-    }
+    if (isArena) return;
+    if (promptBox) promptBox.classList.remove('hidden');
     if (state.wave1 && state.wave1.prompt) {
       if (promptEl) promptEl.textContent = state.wave1.prompt;
       if (limbBadge) {
@@ -464,18 +490,10 @@ window.TheraView = (function () {
       }
       return;
     }
-
-    const t = state.target;
-    if (t) {
-      if (promptEl && t.promptText) promptEl.textContent = t.promptText;
-      if (limbBadge) {
-        limbBadge.textContent = t.label;
-        if (t.requiredSide === 'left') {
-          limbBadge.className = 'px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-sky-500/25 border border-sky-400 text-sky-200';
-        } else {
-          limbBadge.className = 'px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-500/25 border border-emerald-400 text-emerald-200';
-        }
-      }
+    if (promptEl) promptEl.textContent = 'Toque no alvo com a MÃO';
+    if (limbBadge) {
+      limbBadge.textContent = 'LIVRE';
+      limbBadge.className = 'px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-500/25 border border-emerald-400 text-emerald-200';
     }
   }
 
@@ -511,9 +529,10 @@ window.TheraView = (function () {
     const oldH = canvasEl.height || h;
     // Teto de resolução adaptativo. Durante a gravação o tamanho não
     // muda (proteção do vídeo); o novo teto vale na próxima calibração.
-    const maxCanvasWidth = model.state && model.state.adaptiveQuality && model.state.adaptiveQuality.canvasMaxWidth
-      ? model.state.adaptiveQuality.canvasMaxWidth : 1280;
-    const scale = w > maxCanvasWidth ? (maxCanvasWidth / w) : 1;
+    const quality = model.state && model.state.adaptiveQuality ? model.state.adaptiveQuality : {};
+    const maxCanvasWidth = quality.canvasMaxWidth || 1152;
+    const maxCanvasHeight = quality.canvasMaxHeight || 720;
+    const scale = Math.min(1, maxCanvasWidth / Math.max(1, w), maxCanvasHeight / Math.max(1, h));
     canvasEl.width = Math.max(480, Math.floor(w * scale));
     canvasEl.height = Math.max(270, Math.floor(h * scale));
     model.state.perf.canvasRenderRes = `${canvasEl.width}×${canvasEl.height}`;
@@ -534,9 +553,9 @@ window.TheraView = (function () {
           // Blocos da parede do fundo acompanham a nova geometria sem
           // crescer para cima do boneco.
           t.x *= sx; t.y *= sy;
-          t.w = Math.max(34, Math.min(74, (t.w || 56) * sx));
-          t.h = Math.max(22, Math.min(42, (t.h || 34) * sy));
-          t.r = Math.max(14, Math.min(24, t.h * 0.52));
+          t.w = Math.max(22, Math.min(58, (t.w || 44) * sx));
+          t.h = Math.max(24, Math.min(42, (t.h || 34) * sy));
+          t.r = Math.max(12, Math.min(22, t.h * 0.52));
         } else {
           t.r = model.getProportionalTargetRadius(canvasEl.width, canvasEl.height);
         }
@@ -669,7 +688,6 @@ window.TheraView = (function () {
       right: { point: avatar.points.rightHand, label: 'DIR.', color: '#22c55e' },
       left: { point: avatar.points.leftHand, label: 'ESQ.', color: '#0ea5e9' }
     };
-
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -679,77 +697,48 @@ window.TheraView = (function () {
       const y = cfg.point.y;
       const fb = g.arenaHandFeedback && g.arenaHandFeedback[side];
       const isRequired = required.has(side);
-      const speed = fb ? fb.speed || 0 : 0;
-
-      // Rastro curto: direção do gesto sem desenhar uma cobra na tela.
-      if (fb && Array.isArray(fb.trail) && fb.trail.length > 1) {
-        fb.trail.forEach((pt, i) => {
-          if (i === 0) return;
-          const prev = fb.trail[i - 1];
-          ctx.globalAlpha = lightweight ? 0.28 : 0.16 + (i / fb.trail.length) * 0.42;
-          ctx.strokeStyle = cfg.color;
-          ctx.lineWidth = lightweight ? 3 : 3 + i * 0.7;
-          ctx.beginPath();
-          ctx.moveTo(prev.x, prev.y);
-          ctx.lineTo(pt.x, pt.y);
-          ctx.stroke();
-        });
+      // Rastro bem curto e transparente: só sugere a direção do gesto.
+      if (!lightweight && fb && Array.isArray(fb.trail) && fb.trail.length > 1) {
+        ctx.globalAlpha = 0.20;
+        ctx.strokeStyle = cfg.color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        fb.trail.forEach((pt, i) => i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+        ctx.stroke();
         ctx.globalAlpha = 1;
       }
-
-      // Seta de velocidade quando a mão realmente se move.
-      if (!lightweight && fb && speed > 180) {
-        const len = Math.max(24, Math.min(58, speed * 0.045));
-        const ex = x + Math.cos(fb.angle) * len;
-        const ey = y + Math.sin(fb.angle) * len;
-        ctx.strokeStyle = isRequired ? '#facc15' : cfg.color;
-        ctx.fillStyle = ctx.strokeStyle;
-        ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(ex, ey);
-        ctx.lineTo(ex - Math.cos(fb.angle - 0.45) * 12, ey - Math.sin(fb.angle - 0.45) * 12);
-        ctx.lineTo(ex - Math.cos(fb.angle + 0.45) * 12, ey - Math.sin(fb.angle + 0.45) * 12);
-        ctx.closePath(); ctx.fill();
-      }
-
-      const baseR = st.projectorMode ? 19 : 16;
-      const pulse = lightweight || !isRequired ? 1 : 1 + Math.sin(nowMs / 150) * 0.10;
+      const baseR = st.projectorMode ? 15 : 13;
       if (isRequired) {
         ctx.beginPath();
-        ctx.arc(x, y, (baseR + 11) * pulse, 0, Math.PI * 2);
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 4;
-        ctx.setLineDash(lightweight ? [] : [8, 6]);
+        ctx.arc(x, y, baseR + 6, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(250,204,21,0.82)';
+        ctx.lineWidth = 2;
         ctx.stroke();
-        ctx.setLineDash([]);
       }
       ctx.beginPath();
-      ctx.arc(x, y, baseR * (isRequired ? 1.12 : 0.92), 0, Math.PI * 2);
+      ctx.arc(x, y, baseR, 0, Math.PI * 2);
       ctx.fillStyle = cfg.color;
-      ctx.globalAlpha = isRequired ? 0.96 : 0.72;
+      ctx.globalAlpha = isRequired ? 0.94 : 0.68;
       ctx.fill();
       ctx.globalAlpha = 1;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 9px system-ui, sans-serif';
+      ctx.font = '900 8px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(cfg.label, x, y + 0.5);
     });
-
-    // Anéis de impacto: rebote, alvo, quase e mão errada têm leitura
-    // imediata, mas somem rápido e são poucos.
+    // Acerto discreto: anel fino no ponto do contato, sem seta nem explosão.
     (g.arenaImpactRings || []).forEach(ring => {
-      const age = Math.max(0, Math.min(1, (nowMs - ring.bornAt) / 420));
-      const colors = { rebound: '#facc15', target: '#4ade80', miss: '#fda4af', wrong_hand: '#fb7185' };
-      ctx.globalAlpha = (1 - age) * 0.95;
+      const age = Math.max(0, Math.min(1, (nowMs - ring.bornAt) / 300));
+      const colors = { rebound: '#fde68a', target: '#86efac', miss: '#fda4af', wrong_hand: '#fb7185', life_lost: '#fb7185', wall: 'rgba(255,255,255,0.85)' };
+      ctx.globalAlpha = (1 - age) * 0.62;
       ctx.strokeStyle = colors[ring.kind] || '#ffffff';
-      ctx.lineWidth = lightweight ? 3 : 5 - age * 2;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(ring.x, ring.y, 18 + age * (lightweight ? 34 : 52), 0, Math.PI * 2);
+      ctx.arc(ring.x, ring.y, 12 + age * 22, 0, Math.PI * 2);
       ctx.stroke();
     });
     ctx.globalAlpha = 1;
@@ -1037,7 +1026,7 @@ window.TheraView = (function () {
     // O código da sessão entra apenas como complemento.
     const patient = (state.patientName && state.patientName.trim()) ? state.patientName.trim() : 'Paciente';
     const arenaStamp = state.focusMode === 'arena_balls' && state.wave1
-      ? `Mapa ${(state.wave1.arenaMapIndex || 0) + 1} • Pontos ${state.wave1.arenaMapPoints || 0}/${state.wave1.arenaMapGoal || 10} • Total: ${state.score}`
+      ? `Mapa ${(state.wave1.arenaMapIndex || 0) + 1} • Pontos ${state.wave1.arenaMapPoints || 0}/${state.wave1.arenaMapGoal || 10} • Jornada: ${Math.min(100, state.score || 0)}/100 • Vidas: ${typeof state.wave1.arenaLives === 'number' ? state.wave1.arenaLives : 5}/5${state.wave1.arenaOutcome ? ` • ${state.wave1.arenaOutcome === 'victory' ? 'Vitória' : 'Derrota'}` : ''}`
       : `Tempo: ${formatTime(state.remainingSec)} • Acertos: ${state.score}`;
     const stampText = `TheraPlay • ${patient} • Sessão ${state.sessionCode || ''} • ${arenaStamp}`;
 
@@ -1308,15 +1297,15 @@ window.TheraView = (function () {
     }
     ctx.globalAlpha = 1;
 
-    // Placa própria da arena no alto da parede final, pequena.
-    const signW = Math.min(wall.w * 0.52, 230);
-    ctx.fillStyle = 'rgba(15,23,42,0.90)';
-    ctx.beginPath(); ctx.roundRect(w / 2 - signW / 2, wall.y + 10, signW, 28, 10); ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `900 ${Math.max(12, Math.min(17, w * 0.016))}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(palette.sign || '🏐 ARENA DAS BOLAS', w / 2, wall.y + 25);
+    // Trilho discreto da fila de alvos. O nome do mapa fica só no HUD,
+    // para o topo não misturar placa, pontos, vidas e instrução.
+    const queueY = Math.max(wall.y + 58, h * 0.31);
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(wall.x + wall.w * 0.04, queueY + Math.max(18, h * 0.038));
+    ctx.lineTo(wall.x + wall.w * 0.96, queueY + Math.max(18, h * 0.038));
+    ctx.stroke();
 
     // Chão: linhas de fuga e faixas até o boneco.
     ctx.strokeStyle = palette.line;
@@ -1334,18 +1323,10 @@ window.TheraView = (function () {
         const inset = w * (0.285 - Math.max(0, yRatio - 0.635) * 0.72);
         ctx.beginPath(); ctx.moveTo(Math.max(0, inset), h * yRatio); ctx.lineTo(Math.min(w, w - inset), h * yRatio); ctx.stroke();
       });
-      // Torcida/placas laterais bem nas bordas, sem competir com o jogo.
-      const crowd = [palette.accent, palette.blockAlt, palette.line, palette.block];
-      for (let i = 0; i < 10; i++) {
-        ctx.globalAlpha = 0.72;
-        ctx.fillStyle = crowd[i % crowd.length];
-        ctx.beginPath(); ctx.arc(w * 0.035 + i * w * 0.014, h * 0.16 + (i % 2) * 8, Math.max(3, w * 0.004), 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(w * 0.965 - i * w * 0.014, h * 0.16 + ((i + 1) % 2) * 8, Math.max(3, w * 0.004), 0, Math.PI * 2); ctx.fill();
-      }
     }
     // Decoração leve de cada ambiente, só nas bordas e dentro do cache:
     // muda a cara do mapa sem custar nada por quadro nem cobrir o centro.
-    const decorCount = lightweight ? 6 : 14;
+    const decorCount = lightweight ? 4 : 8;
     ctx.globalAlpha = lightweight ? 0.45 : 0.72;
     if (palette.environment === 'tank') {
       ctx.strokeStyle = '#ecfeff'; ctx.lineWidth = 2;
@@ -1393,7 +1374,7 @@ window.TheraView = (function () {
     // nada de motor 3D pesado nem biblioteca nova nesta etapa.
     const presentation = st.therapistConfig && st.therapistConfig.presentation;
     const lightweight = arenaLightweight(st);
-    const key = `${w}x${h}:${presentation || 'universal'}:${arenaEnvironment(st)}:${lightweight ? 'leve' : 'normal'}:q${arenaAdaptiveLevel(st)}`;
+    const key = `${w}x${h}:${presentation || 'universal'}:${arenaEnvironment(st)}:${lightweight ? 'leve' : 'normal'}`;
     if (arenaScenarioCache.key !== key || !arenaScenarioCache.canvas) {
       const cacheCanvas = document.createElement('canvas');
       cacheCanvas.width = w;
@@ -1430,7 +1411,7 @@ window.TheraView = (function () {
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    if (highlight) {
+    if (highlight && arenaAdaptiveLevel(window.TheraModel ? window.TheraModel.state : {}) === 0) {
       ctx.strokeStyle = 'rgba(255,255,255,0.38)';
       ctx.lineWidth = Math.max(2, width * 0.28);
       ctx.beginPath(); ctx.moveTo(a.x - width * 0.16, a.y - width * 0.16); ctx.lineTo(b.x - width * 0.16, b.y - width * 0.16); ctx.stroke();
@@ -1494,9 +1475,8 @@ window.TheraView = (function () {
 
     // Tronco de costas: camisa com número próprio, ombros e quadril.
     if (pts.leftShoulder && pts.rightShoulder && pts.leftHip && pts.rightHip) {
-      const torsoGrad = ctx.createLinearGradient(pts.leftShoulder.x, pts.leftShoulder.y, pts.rightHip.x, pts.rightHip.y);
-      torsoGrad.addColorStop(0, palette.jersey);
-      torsoGrad.addColorStop(1, palette.jerseyDark);
+      const torsoGrad = arenaAdaptiveLevel(st) >= 1 ? palette.jersey : ctx.createLinearGradient(pts.leftShoulder.x, pts.leftShoulder.y, pts.rightHip.x, pts.rightHip.y);
+      if (torsoGrad && torsoGrad.addColorStop) { torsoGrad.addColorStop(0, palette.jersey); torsoGrad.addColorStop(1, palette.jerseyDark); }
       ctx.beginPath();
       ctx.moveTo(pts.leftShoulder.x, pts.leftShoulder.y);
       ctx.quadraticCurveTo(pts.neck ? pts.neck.x : w / 2, (pts.neck ? pts.neck.y : pts.leftShoulder.y) - unit * 0.28, pts.rightShoulder.x, pts.rightShoulder.y);
@@ -1535,13 +1515,8 @@ window.TheraView = (function () {
     // Cabeça de costas: esfera com brilho, cabelo e faixa, sem rosto.
     if (pts.head) {
       const headR = unit * 0.78;
-      const headGrad = ctx.createRadialGradient(
-        pts.head.x - headR * 0.35, pts.head.y - headR * 0.42, headR * 0.18,
-        pts.head.x, pts.head.y, headR * 1.12
-      );
-      headGrad.addColorStop(0, '#fde68a');
-      headGrad.addColorStop(0.55, palette.skin);
-      headGrad.addColorStop(1, '#b45309');
+      const headGrad = arenaAdaptiveLevel(st) >= 1 ? palette.skin : ctx.createRadialGradient(pts.head.x - headR * 0.35, pts.head.y - headR * 0.42, headR * 0.18, pts.head.x, pts.head.y, headR * 1.12);
+      if (headGrad && headGrad.addColorStop) { headGrad.addColorStop(0, '#fde68a'); headGrad.addColorStop(0.55, palette.skin); headGrad.addColorStop(1, '#b45309'); }
       ctx.beginPath(); ctx.arc(pts.head.x, pts.head.y, headR, 0, Math.PI * 2);
       ctx.fillStyle = headGrad; ctx.fill();
       ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.90)'; ctx.stroke();
@@ -1558,13 +1533,13 @@ window.TheraView = (function () {
 
   function drawArenaCameraPip(videoEl, st, w, h) {
     if (!videoEl || videoEl.readyState < 2) return;
-    const pipW = Math.max(112, Math.min(176, w * 0.16));
+    const pipW = Math.max(96, Math.min(144, w * 0.135));
     const pipH = pipW * 9 / 16;
-    const x = 12;
-    const y = 76;
+    const x = w - pipW - 12;
+    const y = h - pipH - 12;
     const nowMs = performance.now();
     const interval = st.adaptiveQuality && st.adaptiveQuality.pipIntervalMs
-      ? st.adaptiveQuality.pipIntervalMs : 100;
+      ? st.adaptiveQuality.pipIntervalMs : 125;
     // PiP é só referência do terapeuta: atualiza a imagem em ritmo menor
     // (10x/s no normal, menos sob carga) e reaproveita a última pronta.
     const needsRefresh = !arenaPipCache.canvas ||
@@ -1611,34 +1586,50 @@ window.TheraView = (function () {
   function drawArenaMapOverlay(model, w, h) {
     const st = model.state;
     const g = st.wave1;
-    if (!g || (!g.arenaMapVisible && g.phase !== 'phase_clear')) return;
+    if (!g || g.phase !== 'phase_clear') return;
     const palette = arenaPalette(st);
-    const boxW = Math.min(w * 0.72, 720);
-    const boxH = Math.min(h * 0.52, 330);
+    const transition = g.arenaTransition || {};
+    const fromIndex = typeof transition.fromIndex === 'number' ? transition.fromIndex : (g.arenaMapIndex || 0);
+    const toIndex = typeof transition.toIndex === 'number'
+      ? transition.toIndex
+      : Math.min(4, fromIndex + 1);
+    const worlds = model.ADVENTURE_WORLDS || [];
+    const nextWorld = worlds[toIndex] || {};
+    const durationMs = transition.durationMs || 3500;
+    const startedAt = transition.startedAt || g.phaseStartedAt || performance.now();
+    const progress = Math.max(0, Math.min(1, (performance.now() - startedAt) / durationMs));
+    const boxW = Math.min(w * 0.82, 820);
+    const boxH = Math.min(h * 0.62, 390);
     const x = (w - boxW) / 2;
-    const y = h * 0.16;
+    const y = Math.max(54, h * 0.13);
     ctx.save();
-    ctx.fillStyle = 'rgba(2,6,23,0.58)';
+    ctx.fillStyle = 'rgba(2,6,23,0.62)';
     ctx.fillRect(0, 0, w, h);
     const grad = ctx.createLinearGradient(x, y, x, y + boxH);
-    grad.addColorStop(0, palette.sky);
-    grad.addColorStop(0.45, '#bae6fd');
-    grad.addColorStop(0.46, '#4ade80');
+    grad.addColorStop(0, nextWorld.final ? '#1e1b4b' : palette.sky);
+    grad.addColorStop(0.45, nextWorld.final ? '#312e81' : '#bae6fd');
+    grad.addColorStop(0.46, nextWorld.final ? '#0f172a' : '#4ade80');
     grad.addColorStop(1, palette.floorDark);
     ctx.fillStyle = grad;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = nextWorld.final ? '#facc15' : '#ffffff';
+    ctx.lineWidth = nextWorld.final ? 6 : 4;
     ctx.beginPath(); ctx.roundRect(x, y, boxW, boxH, 28); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = 'rgba(15,23,42,0.88)';
-    ctx.beginPath(); ctx.roundRect(x + 18, y + 14, 300, 46, 14); ctx.fill();
+
+    ctx.fillStyle = 'rgba(15,23,42,0.90)';
+    ctx.beginPath(); ctx.roundRect(x + 18, y + 14, Math.min(boxW - 36, 560), 64, 14); ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.font = '900 15px system-ui, sans-serif';
-    ctx.fillText('MAPA DA AVENTURA', x + 32, y + 30);
-    ctx.font = '800 12px system-ui, sans-serif';
-    const nextWorld = (model.ADVENTURE_WORLDS || [])[g.arenaMapIndex || 0];
+    ctx.font = '900 16px system-ui, sans-serif';
+    ctx.fillText(nextWorld.final ? '🌌 CONQUISTA DESBLOQUEADA: FASE DOS PLANETAS' : 'MAPA DA AVENTURA', x + 32, y + 32);
+    ctx.font = '800 13px system-ui, sans-serif';
     const modeLabel = g.arenaProgressionMode === 'crescente' ? 'Crescente' : 'Constante';
-    ctx.fillText(`Próximo mapa: ${nextWorld ? nextWorld.name : ''} • ${modeLabel}${(g.arenaCycle || 1) > 1 ? ` • Volta ${g.arenaCycle}` : ''}`, x + 32, y + 48);
+    const lifeText = transition.recoveredLife
+      ? '+1 vida recuperada ❤️'
+      : 'Vidas cheias ❤️';
+    ctx.fillText(
+      `Próximo mapa: ${nextWorld.name || ''} • Meta ${transition.nextGoal || nextWorld.goal || ''} pontos • ${lifeText} • ${modeLabel}`,
+      x + 32, y + 56
+    );
     const stars = g.arenaStars || 0;
     ctx.textAlign = 'right';
     ctx.font = '900 24px system-ui, sans-serif';
@@ -1646,37 +1637,64 @@ window.TheraView = (function () {
     ctx.fillText('★'.repeat(stars) + '☆'.repeat(Math.max(0, 3 - stars)), x + boxW - 24, y + 38);
 
     const coords = (model.ADVENTURE_MAP && model.ADVENTURE_MAP.worlds) || [];
-    ctx.strokeStyle = 'rgba(255,255,255,0.94)';
-    ctx.lineWidth = 5;
-    ctx.lineCap = 'round';
-    ctx.setLineDash([1, 12]);
-    ctx.beginPath();
-    coords.forEach((c, i) => {
-      const px = x + c.x * boxW;
-      const py = y + c.y * boxH;
-      if (i === 0) ctx.moveTo(px, py); else ctx.quadraticCurveTo(px - boxW * 0.07, py - boxH * 0.16, px, py);
-    });
-    ctx.stroke();
-    ctx.setLineDash([]);
-    (model.ADVENTURE_WORLDS || []).forEach((world, idx) => {
-      const c = coords.find(item => item.id === world.id) || { x: 0.5, y: 0.5 };
-      const px = x + c.x * boxW;
-      const py = y + c.y * boxH;
-      const current = idx === (g.arenaMapIndex || 0);
-      ctx.beginPath(); ctx.arc(px, py, current ? 32 : 26, 0, Math.PI * 2);
-      ctx.fillStyle = current ? '#facc15' : 'rgba(15,23,42,0.88)';
+    const points = coords.map(c => ({ x: x + c.x * boxW, y: y + 54 + c.y * (boxH - 72) }));
+    const drawPath = (uptoIndex, partial, style, width) => {
+      if (!points.length) return;
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.setLineDash([1, 12]);
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i <= uptoIndex && i < points.length; i++) {
+        const prev = points[i - 1];
+        const point = points[i];
+        const end = i === uptoIndex && partial < 1
+          ? { x: prev.x + (point.x - prev.x) * partial, y: prev.y + (point.y - prev.y) * partial }
+          : point;
+        ctx.quadraticCurveTo(prev.x + (end.x - prev.x) * 0.45, Math.min(prev.y, end.y) - boxH * 0.10, end.x, end.y);
+        if (i === uptoIndex && partial < 1) break;
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+    drawPath(points.length - 1, 1, 'rgba(255,255,255,0.55)', 5);
+    // O caminho acende durante os ~3,5 s: primeiro o trecho já conquistado
+    // e depois, progressivamente, a chegada ao próximo mundo.
+    drawPath(fromIndex, 1, '#facc15', 7);
+    if (toIndex > fromIndex) drawPath(toIndex, progress, '#facc15', 7);
+
+    worlds.forEach((world, idx) => {
+      const point = points[idx] || { x: x + boxW / 2, y: y + boxH / 2 };
+      const completed = idx <= fromIndex;
+      const current = idx === toIndex;
+      const pulse = current && !arenaLightweight(st) ? 1 + Math.sin(performance.now() / 180) * 0.08 : 1;
+      ctx.beginPath(); ctx.arc(point.x, point.y, (current ? 34 : 27) * pulse, 0, Math.PI * 2);
+      ctx.fillStyle = current ? '#facc15' : (completed ? '#22c55e' : 'rgba(15,23,42,0.88)');
       ctx.fill();
       ctx.lineWidth = 4; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-      ctx.font = `${current ? 29 : 23}px system-ui, sans-serif`;
+      ctx.font = `${current ? 30 : 23}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(world.icon, px, py + 1);
+      ctx.fillText(world.icon, point.x, point.y + 1);
       ctx.font = '900 11px system-ui, sans-serif';
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(`${world.number}. ${world.name}`, px, py + 46);
+      ctx.fillText(`${world.number}. ${world.name}`, point.x, point.y + 48);
       ctx.font = '900 9px system-ui, sans-serif';
       ctx.fillStyle = current ? '#fef08a' : '#e2e8f0';
-      ctx.fillText(current ? 'VOCÊ ESTÁ AQUI' : '10 PONTOS', px, py + 60);
+      ctx.fillText(
+        completed ? '✓ CONQUISTADO' : (current ? `PRÓXIMO • ${world.goal} PONTOS` : `${world.goal} PONTOS`),
+        point.x, point.y + 62
+      );
     });
+
+    const lives = Math.max(0, Math.min(5, typeof g.arenaLives === 'number' ? g.arenaLives : 5));
+    ctx.font = '900 17px system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `Jornada ${Math.min(100, st.score || 0)}/100  •  Vidas ${'❤️'.repeat(lives)}${'♡'.repeat(5 - lives)}`,
+      x + boxW / 2, y + boxH - 22
+    );
     ctx.restore();
   }
 
@@ -1685,43 +1703,41 @@ window.TheraView = (function () {
     if (!g) return;
     const palette = arenaPalette(st);
     const lightweight = arenaLightweight(st);
+    const currentBlock = (g.arenaBlocks || []).find(block => block.active) || null;
 
-    const nowMs = performance.now();
     if (options.blocks !== false) (g.arenaBlocks || []).forEach(block => {
-      const targeted = block.active && (g.arenaBalls || []).some(ball => ball.state === 'outgoing' && ball.targetBlock === block);
-      const isNext = block.active && !targeted && g.arenaNextBlockId === block.id;
-      const pulse = lightweight || !block.active ? 1 : 1 + Math.sin(nowMs / 240 + (block.pulse || 0)) * (isNext ? 0.07 : 0.025);
+      const isCurrent = currentBlock && block.id === currentBlock.id;
       ctx.save();
-      const panelW = (block.w || block.r * 2.45) * pulse;
-      const panelH = (block.h || block.r * 1.55) * pulse;
-      if (targeted || isNext) {
-        ctx.beginPath();
-        ctx.roundRect(block.x - panelW * 0.62, block.y - panelH * 0.72, panelW * 1.24, panelH * 1.44, 14);
-        ctx.strokeStyle = targeted ? '#facc15' : 'rgba(255,255,255,0.85)';
-        ctx.lineWidth = targeted ? 5 : 3;
-        ctx.setLineDash(targeted ? [] : [7, 6]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      ctx.globalAlpha = block.active ? 0.94 : 0.28;
+      const panelW = block.w || block.r * 2.2;
+      const panelH = block.h || block.r * 1.5;
+      ctx.globalAlpha = block.active ? 0.96 : 0.20;
       ctx.beginPath();
-      ctx.roundRect(block.x - panelW / 2, block.y - panelH / 2, panelW, panelH, 12);
-      ctx.fillStyle = block.active ? ((block.col + block.row) % 2 ? palette.blockAlt : palette.block) : '#475569';
+      ctx.roundRect(block.x - panelW / 2, block.y - panelH / 2, panelW, panelH, 9);
+      ctx.fillStyle = block.active ? ((block.queueIndex || 0) % 2 ? palette.blockAlt : palette.block) : '#475569';
       ctx.fill();
-      ctx.lineWidth = targeted ? 5 : 3;
-      ctx.strokeStyle = targeted ? '#facc15' : '#ffffff';
+      ctx.lineWidth = isCurrent ? 2.5 : 1.5;
+      ctx.strokeStyle = isCurrent ? 'rgba(255,255,255,0.98)' : 'rgba(255,255,255,0.72)';
       ctx.stroke();
+      if (isCurrent) {
+        ctx.beginPath();
+        ctx.arc(block.x, block.y - panelH / 2 - 7, 3, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+      }
       ctx.fillStyle = '#ffffff';
-      ctx.font = `900 ${Math.max(15, block.r * 0.62)}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(block.active ? '★' : '✓', block.x, block.y + 1);
+      ctx.font = `900 ${Math.max(12, Math.min(19, panelH * 0.48))}px system-ui, sans-serif`;
+      ctx.fillText(block.active ? '★' : '✓', block.x, block.y - 3);
+      ctx.globalAlpha = block.active ? 0.82 : 0.45;
+      ctx.font = '800 8px system-ui, sans-serif';
+      ctx.fillText(String(block.queueOrder || (block.queueIndex || 0) + 1), block.x, block.y + panelH / 2 - 7);
       ctx.restore();
     });
 
-    if (options.blocks !== false) (g.arenaFragments || []).forEach(fragment => {
+    if (options.blocks !== false && !lightweight) (g.arenaFragments || []).forEach(fragment => {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, fragment.alpha);
+      ctx.globalAlpha = Math.max(0, fragment.alpha * 0.75);
       ctx.fillStyle = palette.block;
       ctx.beginPath(); ctx.arc(fragment.x, fragment.y, fragment.r, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
@@ -1730,73 +1746,59 @@ window.TheraView = (function () {
     if (options.balls !== false) (g.arenaBalls || []).forEach(ball => {
       if (ball.state === 'waiting') return;
       ctx.save();
+      if (ball.state === 'outgoing' && typeof ball.returnAimX === 'number' && !lightweight) {
+        // Previsão mínima: três pontinhos na direção real da volta.
+        ctx.fillStyle = 'rgba(255,255,255,0.34)';
+        for (let i = 1; i <= 3; i++) {
+          const t = i / 4;
+          ctx.beginPath();
+          ctx.arc(ball.x + (ball.returnAimX - ball.x) * t, ball.y + (ball.returnAimY - ball.y) * t, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
       if (ball.state === 'incoming' && typeof ball.interceptX === 'number') {
         const inWindow = ball.z >= 0.72 && ball.z <= 1.10;
-        const ringR = (ball.interceptR || ball.r + 26) * (lightweight ? 1 : 1 + Math.sin(nowMs / 130) * 0.035);
+        const ringR = Math.max(24, (ball.interceptR || ball.r + 22) * 0.82);
         ctx.beginPath();
         ctx.arc(ball.interceptX, ball.interceptY, ringR, 0, Math.PI * 2);
-        ctx.strokeStyle = inWindow ? '#facc15' : 'rgba(255,255,255,0.72)';
-        ctx.lineWidth = inWindow ? 6 : 3;
-        ctx.setLineDash(inWindow ? [] : [9, 8]);
+        ctx.strokeStyle = inWindow ? 'rgba(250,204,21,0.78)' : 'rgba(255,255,255,0.42)';
+        ctx.lineWidth = inWindow ? 2.5 : 1.5;
+        ctx.setLineDash(inWindow ? [] : [6, 7]);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.beginPath();
-        ctx.arc(ball.interceptX, ball.interceptY, 5, 0, Math.PI * 2);
-        ctx.fillStyle = inWindow ? '#facc15' : 'rgba(255,255,255,0.85)';
-        ctx.fill();
       }
-      if (!lightweight && ball.trail && ball.trail.length) {
-        ball.trail.forEach((point, i) => {
-          ctx.globalAlpha = 0.10 + i * 0.045;
+      if (!lightweight && arenaAdaptiveLevel(st) === 0 && ball.trail && ball.trail.length) {
+        ball.trail.slice(-3).forEach((point, i) => {
+          ctx.globalAlpha = 0.07 + i * 0.035;
           ctx.fillStyle = palette.ball;
           ctx.beginPath(); ctx.arc(point.x, point.y, point.r, 0, Math.PI * 2); ctx.fill();
         });
         ctx.globalAlpha = 1;
       }
-      ctx.fillStyle = 'rgba(15,23,42,0.28)';
-      ctx.beginPath(); ctx.ellipse(ball.x, ball.y + ball.r * 0.92, ball.r * 0.72, ball.r * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(15,23,42,0.24)';
+      ctx.beginPath(); ctx.ellipse(ball.x, ball.y + ball.r * 0.92, ball.r * 0.66, ball.r * 0.20, 0, 0, Math.PI * 2); ctx.fill();
       const impact = ball.impactUntil && performance.now() < ball.impactUntil;
-      ctx.beginPath(); ctx.ellipse(ball.x, ball.y, ball.r * (impact ? 1.18 : 1), ball.r * (impact ? 0.82 : 1), 0, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.ellipse(ball.x, ball.y, ball.r * (impact ? 1.10 : 1), ball.r * (impact ? 0.90 : 1), 0, 0, Math.PI * 2);
       ctx.fillStyle = ball.golden ? '#facc15' : palette.ball; ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.78)';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.5; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+      ctx.lineWidth = 1.8;
       ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r * 0.62, -0.7, 0.9); ctx.stroke();
-      ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r * 0.62, Math.PI - 0.9, Math.PI + 0.7); ctx.stroke();
-      if (ball.state === 'incoming' && ball.z > 0.42) {
+      if (ball.state === 'incoming' && ball.z > 0.58) {
         const handLabel = ball.requiredSide === 'right' ? 'DIR.' : (ball.requiredSide === 'left' ? 'ESQ.' : 'MÃO!');
         const label = ball.golden ? `★ ${handLabel}` : handLabel;
-        ctx.fillStyle = 'rgba(15,23,42,0.88)';
-        const labelW = Math.max(48, ball.r * 1.45);
-        ctx.beginPath(); ctx.roundRect(ball.x - labelW / 2, ball.y - ball.r - 28, labelW, 22, 8); ctx.fill();
+        ctx.fillStyle = 'rgba(15,23,42,0.82)';
+        const labelW = Math.max(42, ball.r * 1.25);
+        ctx.beginPath(); ctx.roundRect(ball.x - labelW / 2, ball.y - ball.r - 24, labelW, 18, 7); ctx.fill();
         ctx.fillStyle = '#ffffff';
-        ctx.font = '900 12px system-ui, sans-serif';
+        ctx.font = '900 10px system-ui, sans-serif';
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(label, ball.x, ball.y - ball.r - 16);
+        ctx.fillText(label, ball.x, ball.y - ball.r - 15);
       }
       ctx.restore();
     });
-
-    if (options.banner === false) return;
-    const mapNames = ['Arena das Bolas', 'Tanque Azul', 'Rio Vivo', 'Trilha do Reflexo', 'Estação Orbital'];
-    const mapIcons = ['🏐', '🫧', '🛶', '🌲', '🌌'];
-    const idx = ((g.arenaMapIndex || 0) % 5 + 5) % 5;
-    const bannerW = Math.min(w - 32, 680);
-    const bannerX = (w - bannerW) / 2;
-    const bannerY = h - 52;
-    ctx.save();
-    ctx.fillStyle = 'rgba(15,23,42,0.88)';
-    ctx.strokeStyle = palette.accent;
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.roundRect(bannerX, bannerY, bannerW, 38, 14); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `900 ${Math.max(13, Math.min(19, w * 0.018))}px system-ui, sans-serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const modeLabel = g.arenaProgressionMode === 'crescente' ? 'Crescente' : 'Constante';
-    const cycleText = (g.arenaCycle || 1) > 1 ? `  •  Volta ${g.arenaCycle}` : '';
-    const streakText = (g.arenaStreak || 0) >= 2 ? `  •  Sequência x${g.arenaStreak}` : '';
-    ctx.fillText(`${mapIcons[idx]} Mapa ${idx + 1} • ${mapNames[idx]}  •  Pontos ${g.arenaMapPoints || 0}/${g.arenaMapGoal || 10}  •  Total ${st.score || 0}  •  ${modeLabel}${cycleText}${streakText}`, w / 2, bannerY + 19);
-    ctx.restore();
+    // Sem faixa inferior duplicada: vidas, pontos e mapa moram só no topo,
+    // em faixas separadas. O centro e a parte de baixo ficam para o jogo.
   }
 
   function drawWaveOverlay(st, w, h) {
@@ -1898,9 +1900,9 @@ window.TheraView = (function () {
     if (isArena) {
       // Aviso pequeno na lateral: orienta sem travar, sem cobrir boneco,
       // bola ou parede de blocos.
-      const boxW = Math.min(238, w * 0.24);
+      const boxW = Math.min(238, Math.max(170, w * 0.24));
       const x = 12;
-      const y = 188;
+      const y = Math.max(84, h - 112);
       ctx.fillStyle = 'rgba(15,23,42,0.86)';
       ctx.strokeStyle = '#facc15';
       ctx.lineWidth = 2;
@@ -2094,12 +2096,12 @@ window.TheraView = (function () {
     }
     st.shockwaves.length = shockWrite;
     st.shockwaves.forEach(sw => {
-      sw.r += 4.5;
-      sw.alpha *= 0.88;
+      sw.r += 3.2;
+      sw.alpha *= 0.84;
       ctx.save();
       ctx.globalAlpha = sw.alpha;
       ctx.strokeStyle = sw.color;
-      ctx.lineWidth = st.projectorMode ? 5 : 3;
+      ctx.lineWidth = st.projectorMode ? 3.5 : 2.2;
       ctx.beginPath();
       ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
       ctx.stroke();
@@ -2114,11 +2116,11 @@ window.TheraView = (function () {
     st.particles.forEach(p => {
       p.x += p.vx;
       p.y += p.vy;
-      p.alpha *= 0.9;
+      p.alpha *= 0.86;
       ctx.globalAlpha = p.alpha;
       ctx.fillStyle = p.color;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 3.4, 0, Math.PI * 2);
       ctx.fill();
     });
     ctx.globalAlpha = 1;
@@ -2129,10 +2131,10 @@ window.TheraView = (function () {
     }
     st.floatingTexts.length = textWrite;
     st.floatingTexts.forEach(ft => {
-      ft.y -= 1.1;
-      ft.alpha *= 0.95;
+      ft.y -= 0.8;
+      ft.alpha *= 0.93;
       ctx.globalAlpha = ft.alpha;
-      ctx.font = st.projectorMode ? 'bold 18px system-ui, sans-serif' : 'bold 15px system-ui, sans-serif';
+      ctx.font = st.projectorMode ? '800 16px system-ui, sans-serif' : '800 13px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, ft.x, ft.y);
@@ -2143,6 +2145,38 @@ window.TheraView = (function () {
     safeDraw(model, 'diagnóstico', () => drawRenderDiagnostic(st, w, h));
   }
 
+  function updateArenaOutcome(state) {
+    const overlay = document.getElementById('arenaOutcomeOverlay');
+    if (!overlay) return;
+    const g = state && state.wave1;
+    const outcome = state && state.focusMode === 'arena_balls' && g ? g.arenaOutcome : null;
+    if (!outcome) {
+      overlay.classList.add('hidden');
+      return;
+    }
+    const victory = outcome === 'victory';
+    const mapNames = ['Arena das Bolas', 'Tanque Azul', 'Rio Vivo', 'Trilha do Reflexo', 'Estação Orbital'];
+    const mapIndex = Math.max(0, Math.min(4, g.arenaMapIndex || 0));
+    const lives = Math.max(0, Math.min(5, typeof g.arenaLives === 'number' ? g.arenaLives : 5));
+    const stars = Math.max(0, Math.min(3, g.arenaStars || 0));
+    const setText = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setText('arenaOutcomeIcon', victory ? '🌌🏆' : '⭐');
+    setText('arenaOutcomeTitle', victory
+      ? 'Você conquistou os planetas!'
+      : 'Fim da jornada por agora');
+    setText('arenaOutcomeMessage', victory
+      ? 'Jornada completa! Você atravessou todos os mapas e venceu a fase final.'
+      : `Boa tentativa! Você chegou ao mapa ${mapIndex + 1}, ${mapNames[mapIndex]}.`);
+    setText('arenaOutcomeStats',
+      `Pontos ${Math.min(100, state.score || 0)}/100  •  Mapa alcançado ${mapIndex + 1}  •  Melhor sequência x${g.arenaBestStreak || 0}  •  Vidas ${'❤️'.repeat(lives)}${'♡'.repeat(5 - lives)}`);
+    setText('arenaOutcomeStars', stars ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : '');
+    setText('btnArenaRetry', victory ? 'Jogar de novo' : 'Tentar de novo');
+    overlay.classList.remove('hidden');
+  }
+
   function renderReportScreen(reportData, recordedVideo) {
     // Tela do paciente (alpha): pontuação grande da partida — a contagem
     // é a de acertos validados da sessão (state.score via reportData),
@@ -2150,11 +2184,33 @@ window.TheraView = (function () {
     // cartão aparece é o interruptor (applyReportsSwitchUi).
     const heroValue = document.getElementById('scoreHeroValue');
     if (heroValue) heroValue.textContent = reportData.score;
+    const heroIcon = document.getElementById('scoreHeroIcon');
+    const heroLabel = document.getElementById('scoreHeroLabel');
+    const heroDetail = document.getElementById('scoreHeroDetail');
+    const arenaOutcome = reportData.arenaOutcome || null;
+    if (heroIcon) heroIcon.textContent = arenaOutcome === 'victory' ? '🌌🏆' : (arenaOutcome === 'defeat' ? '⭐' : '🎉');
+    if (heroLabel) {
+      heroLabel.textContent = arenaOutcome === 'victory'
+        ? 'Vitória na jornada'
+        : (arenaOutcome === 'defeat' ? 'Fim da jornada por agora' : 'Pontuação da Sessão');
+    }
     const heroMessage = document.getElementById('scoreHeroMessage');
     if (heroMessage) {
-      heroMessage.textContent = reportData.score === 1
-        ? 'Você fez 1 ponto!'
-        : `Você fez ${reportData.score} pontos!`;
+      heroMessage.textContent = arenaOutcome === 'victory'
+        ? `Você conquistou os planetas com ${reportData.score} pontos!`
+        : (arenaOutcome === 'defeat'
+          ? `Você chegou ao mapa ${reportData.arenaMapReached || 1} e fez ${reportData.score} pontos!`
+          : (reportData.score === 1
+            ? 'Você fez 1 ponto!'
+            : `Você fez ${reportData.score} pontos!`));
+    }
+    if (heroDetail) {
+      if (arenaOutcome) {
+        const lives = Math.max(0, Math.min(5, typeof reportData.arenaLives === 'number' ? reportData.arenaLives : 5));
+        heroDetail.textContent = `Jornada ${Math.min(100, reportData.score || 0)}/100 • Mapa alcançado ${reportData.arenaMapReached || 1}${reportData.arenaMapName ? ` • ${reportData.arenaMapName}` : ''} • Melhor sequência x${reportData.arenaBestStreak || 0} • Vidas ${'❤️'.repeat(lives)}${'♡'.repeat(5 - lives)}`;
+      } else {
+        heroDetail.textContent = 'Cada alvo acertado vale 1 ponto. Parabéns! ⭐';
+      }
     }
 
     const heroStars = document.getElementById('scoreHeroStars');
@@ -2346,6 +2402,7 @@ window.TheraView = (function () {
     getCanvasDimensions,
     getCanvasStream,
     renderArenaFrame,
+    updateArenaOutcome,
     renderReportScreen,
     renderPerfModal,
     renderHistoryModal,

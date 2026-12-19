@@ -25,6 +25,7 @@ function ok(condition, message) {
   assert.ok(condition, message);
   checks += 1;
 }
+function viewHtmlTopClean(html, js) { return html.indexOf('hudLives') < html.indexOf('hudMap') && html.indexOf('hudMap') < html.indexOf('btnStopSession') && js.includes("promptBox.classList.add('hidden')") && js.includes('const y = h - pipH - 12'); }
 function landmarks() {
   return Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 0.99 }));
 }
@@ -100,6 +101,9 @@ function forceBlockHit(lm, now, keepGolden = false) {
   if (!keepGolden) ball.golden = false;
   g.arenaStreak = 0;
   ball.targetBlock = g.arenaBlocks.find(block => block.active);
+  ball.returnAimX = ball.targetBlock.x;
+  ball.returnAimY = ball.targetBlock.y;
+  ball.returnSpeedFactor = 1;
   ball.fromX = ball.x;
   ball.fromY = ball.y;
   return Model.updateWave1Game(lm, W, H, now);
@@ -107,8 +111,8 @@ function forceBlockHit(lm, now, keepGolden = false) {
 
 // Mapa: cinco ambientes da mesma Arena, todos por meta de pontos.
 ok(Model.ADVENTURE_WORLDS.length === 5, 'mapa tem 5 mundos');
-ok(Model.ADVENTURE_WORLDS.every(w => w.playable && w.goal === 10), 'cinco mapas jogáveis com meta de 10 pontos');
-ok(Model.ARENA_MAP_GOAL === 10, 'meta padrão por mapa é 10 pontos');
+ok(Model.ADVENTURE_WORLDS.every(w => w.playable) && Model.ADVENTURE_WORLDS.map(w => w.goal).join(',') === '10,15,20,25,30', 'cinco mapas jogáveis com metas 10/15/20/25/30');
+ok(Model.ARENA_MAP_GOALS.join(',') === '10,15,20,25,30' && Model.ARENA_JOURNEY_GOAL === 100 && Model.ARENA_MAX_LIVES === 5, 'jornada finita soma 100 e começa com 5 vidas');
 ok(Model.SESSION_CONFIGS.full_body.focusOptions[0].value === 'arena_balls' && Model.SESSION_CONFIGS.full_body.focusOptions[0].adventure, 'Arena aparece como aventura de corpo todo');
 ok(!Model.SESSION_CONFIGS.upper_body.focusOptions.some(o => o.value === 'arena_balls'), 'Arena saiu da seleção MMSS');
 ok(Model.SESSION_CONFIGS.full_body.focusOptions.some(o => o.value === 'lateral_dodge'), 'deslocamento lateral antigo continua preservado em standby');
@@ -140,7 +144,8 @@ function assertBlocksClear(message) {
   const blocks = Model.state.wave1.arenaBlocks;
   const wall = Model.state.wave1.arenaBackWall;
   ok(wall && blocks.every(b => b.x >= wall.x && b.x <= wall.x + wall.w && b.y >= wall.y && b.y <= wall.y + wall.h), `${message}: blocos ficam na parede do fundo do corredor`);
-  ok(blocks.every(b => b.y >= H * 0.24 && b.w <= 74 && b.h <= 42), `${message}: blocos distantes e menores que o boneco, sem parede grande no topo`);
+  ok(blocks.every(b => b.y >= H * 0.29 && b.w <= 58 && b.h <= 42), `${message}: fila distante e menor que o boneco, abaixo do HUD`);
+  ok(blocks.every((b, i) => b.row === 0 && b.queueOrder === i + 1 && (i === 0 || b.x > blocks[i - 1].x)), `${message}: alvos enfileirados em ordem, sem espalhar`);
   ok(blocks.every(b => b.y < H * 0.62), `${message}: parede de blocos fica atrás do boneco, não sobre ele`);
 }
 assertBlocksClear('mapa 1');
@@ -149,7 +154,7 @@ assertBlocksClear('mapa 1');
 lm = setup();
 Model.startWave1Game(W, H, 0);
 ok(Model.state.wave1.arenaMapIndex === 0 && Model.state.wave1.arenaBalls.length === 1, 'Arena começa no mapa 1 com uma bola');
-ok(Model.state.wave1.prompt.includes('Mapa 1') && Model.state.wave1.prompt.includes('Pontos 0/10') && Model.state.wave1.prompt.includes('Constante') && Model.state.wave1.prompt.includes('Rebata'), 'missão universal mostra mapa, pontos e modo Constante');
+ok(Model.state.wave1.prompt.includes('Rebata') && Model.state.wave1.prompt.includes('Mire com a posição') && Model.getArenaProgress().lives === 5, 'missão universal é curta; mapa/pontos/vidas ficam no HUD separado');
 ok(!Model.state.wave1.prompt.includes('bolinha'), 'universal não usa linguagem infantilizada');
 lm = setup({ presentation: 'kids' });
 Model.startWave1Game(W, H, 0);
@@ -188,7 +193,7 @@ setArm(lm, 'right', [650, 360], [620, 470]);
 now += 50;
 const missEvents = Model.updateWave1Game(lm, W, H, now);
 ok(Model.state.score === scoreBeforeMiss && Model.state.wave1.arenaStreak === 0, 'bola que passa não retira ponto');
-ok(missEvents.some(e => e.type === 'arena_missed' && e.passedPlayer), 'bola que passa pelo jogador gera nova chance');
+ok(missEvents.some(e => e.type === 'arena_missed' && e.passedPlayer) && missEvents.some(e => e.type === 'arena_life_lost' && e.arenaLives === 4), 'bola que passa consome exatamente 1 vida e gera nova chance');
 ok(ball.state === 'passing' && ball.passedPlayer, 'no erro a bola continua passando pelo boneco, sem sumir nem travar');
 const passingZ = ball.z;
 now += 50;
@@ -227,15 +232,15 @@ for (let i = 0; i < 20 && ball.state === 'passing'; i++) {
 }
 ok(ball.state === 'waiting' || ball.state === 'incoming', 'depois de passar, a próxima bola já vem');
 
-// Progressão por pontuação: 10 pontos trocam de mapa; Constante não
-// acelera nem adiciona bolas; depois do quinto volta ao primeiro.
+// Progressão finita por pontuação: metas crescem, Constante não acelera,
+// transição dura ~3,5s e vencer os planetas encerra sem Volta 2.
 lm = setup({ side: 'right', difficulty: 'normal', arenaProgression: 'constant' });
 Model.startWave1Game(W, H, 0);
 now = 0;
 function completeCurrentMap() {
   const g = Model.state.wave1;
   let guard = 0;
-  while (g.phase === 'playing' && g.arenaMapPoints < g.arenaMapGoal && guard < 30) {
+  while (g.phase === 'playing' && g.arenaMapPoints < g.arenaMapGoal && guard < 40) {
     now += 50;
     forceBlockHit(lm, now);
     guard += 1;
@@ -247,27 +252,45 @@ function enterNextMap() {
 }
 const constantStart = Model.getArenaProgress();
 ok(constantStart.points === 0 && constantStart.goal === 10 && constantStart.progressionLabel === 'Constante', 'Constante começa em 0/10 no mapa 1');
+Model.state.wave1.arenaLives = 3;
 completeCurrentMap();
-ok(Model.state.wave1.phase === 'phase_clear' && Model.state.wave1.arenaMapIndex === 1 && Model.state.wave1.arenaStars === 1, '10 pontos celebram e apontam para o mapa 2');
+ok(Model.state.wave1.phase === 'phase_clear' && Model.state.wave1.arenaMapIndex === 0 && Model.state.wave1.arenaTransition.toIndex === 1, '10 pontos celebram e apontam para o mapa 2');
+ok(Model.state.wave1.phaseEndsAt - now >= 3400 && Model.state.wave1.phaseEndsAt - now <= 3600, 'transição entre mapas dura aproximadamente 3,5 segundos');
+ok(Model.state.wave1.arenaLives === 4 && Model.state.wave1.arenaTransition.recoveredLife, 'completar mapa recupera 1 vida');
+ok(Model.state.wave1.arenaBalls.length === 0, 'durante a transição não nascem bolas');
+const livesDuringTransition = Model.state.wave1.arenaLives;
+Model.updateWave1Game(lm, W, H, now + 1700);
+ok(Model.state.wave1.phase === 'phase_clear' && Model.state.wave1.arenaLives === livesDuringTransition && Model.state.wave1.arenaBalls.length === 0,
+  'no meio da transição ninguém perde vida nem recebe bola');
 ok(Model.state.score === 10, 'pontuação total soma os 10 pontos do mapa');
 enterNextMap();
 let progress = Model.getArenaProgress();
-ok(progress.mapName === 'Tanque Azul' && progress.points === 0 && Model.state.wave1.arenaBlocks.length === 10, 'mapa 2 entra com ambiente novo e parede renovada');
+ok(progress.mapName === 'Tanque Azul' && progress.goal === 15 && progress.points === 0 && Model.state.wave1.arenaBlocks.length === 10, 'mapa 2 entra com meta 15, ambiente novo e fila renovada');
+ok(Model.state.wave1.arenaBalls[0].state === 'waiting' && Model.state.wave1.arenaBalls[0].readyAt - now >= 600,
+  'novo mapa tem respiro claro antes da primeira bola');
 assertBlocksClear('mapa 2');
 ok(progress.speedMultiplier === constantStart.speedMultiplier && progress.maxBalls === constantStart.maxBalls && progress.spawnMs === constantStart.spawnMs,
   'Constante mantém velocidade, bolas e ritmo entre mapas');
-for (let map = 2; map <= 5; map++) {
+for (let map = 2; map <= 4; map++) {
   completeCurrentMap();
   enterNextMap();
   progress = Model.getArenaProgress();
-  if (map < 5) {
-    ok(progress.mapNumber === map + 1 && progress.speedMultiplier === constantStart.speedMultiplier,
-      `Constante segue igual ao entrar no mapa ${map + 1}`);
-  }
+  ok(progress.mapNumber === map + 1 && progress.goal === [10, 15, 20, 25, 30][map] && progress.speedMultiplier === constantStart.speedMultiplier,
+    `Constante segue igual e meta cresce ao entrar no mapa ${map + 1}`);
 }
-ok(progress.mapNumber === 1 && progress.cycle === 2 && progress.mapsCompleted === 5, 'depois do quinto mapa volta ao primeiro na volta 2');
-ok(Model.state.score === 50 && Model.state.wave1.phase === 'playing', 'volta mantém pontuação total e não encerra o jogo');
-ok(Model.state.adventure.arenaCycle === 2 && storageWrites === 0, 'progresso de mapas fica só na memória, sem localStorage');
+ok(progress.mapNumber === 5 && progress.mapName === 'Estação Orbital' && progress.goal === 30,
+  'chegar aos planetas exige atravessar os quatro mapas anteriores');
+completeCurrentMap();
+progress = Model.getArenaProgress();
+ok(Model.state.wave1.phase === 'complete' && progress.outcome === 'victory' && progress.mapNumber === 5,
+  'vencer os planetas encerra a jornada, sem volta infinita');
+ok(Model.state.score === 100 && progress.totalScore === 100 && Model.state.wave1.arenaBalls.length === 0,
+  'vitória fecha a jornada em 100 pontos e para de lançar bolas');
+ok(Model.state.wave1.arenaStars >= 1 && Model.state.wave1.arenaStars <= 3, 'vitória entrega estrelas conforme vidas restantes');
+now += 5000;
+Model.updateWave1Game(lm, W, H, now);
+ok(Model.state.wave1.phase === 'complete' && Model.state.wave1.arenaMapIndex === 4 && storageWrites === 0,
+  'depois da vitória não volta ao mapa 1 e progresso fica só na memória');
 
 // Sobra de bônus não se perde: 9 pontos + alvo com bônus fecha o mapa e
 // o ponto excedente já entra no próximo.
@@ -281,6 +304,7 @@ Model.state.wave1.arenaStreak = 2;
 now += 50;
 ball.state = 'outgoing'; ball.z = 0.05;
 ball.targetBlock = Model.state.wave1.arenaBlocks.find(block => block.active);
+ball.returnAimX = ball.targetBlock.x; ball.returnAimY = ball.targetBlock.y;
 Model.updateWave1Game(lm, W, H, now);
 ok(Model.state.wave1.phase === 'phase_clear' && Model.state.wave1.arenaPendingCarryPoints > 0, 'bônus que passa da meta vira sobra para o próximo mapa');
 enterNextMap();
@@ -355,7 +379,7 @@ ball.state = 'incoming'; ball.z = 0.9; ball.x = 700; ball.y = 300; ball.intercep
 putHandOnBall(lm, 'right', ball);
 Model.updateWave1Game(lm, W, H, 50);
 ok(ball.trail.length === 0, 'modo leve não desenha rastro da bola');
-ok(Model.state.wave1.arenaHandFeedback.right.trail.length <= 2, 'modo leve reduz rastro da mão sem apagar leitura');
+ok(Model.state.wave1.arenaHandFeedback.right.trail.length === 0, 'modo leve corta rastro da mão e mantém só o anel discreto');
 ok(Model.state.wave1.arenaImpactRings.length > 0, 'modo leve mantém anel de impacto legível');
 forceBlockHit(lm, 100);
 ok(Model.state.wave1.arenaFragments.length === 0, 'modo leve não cria fragmentos');
@@ -427,12 +451,13 @@ ok(ball.state === 'waiting' && ball.readyAt - passNow <= 180, 'depois de passar,
 Model.updateWave1Game(lm, W, H, ball.readyAt + 1);
 ok(ball.state === 'incoming', 'bola de reposição volta a se aproximar logo após o erro');
 
-// Transição de mapa curta e celebrativa.
+// Transição longa o bastante para ler o mapa e celebrar a conquista.
 lm = setup({ side: 'right', difficulty: 'normal' });
 Model.startWave1Game(W, H, 0);
 now = 0;
 completeCurrentMap();
-ok(Model.state.wave1.phaseEndsAt - now <= 950, 'transição entre mapas não passa de 950ms no normal');
+ok(Model.state.wave1.phaseEndsAt - now >= 3400 && Model.state.wave1.phaseEndsAt - now <= 3600,
+  'transição entre mapas dura aproximadamente 3,5 segundos');
 
 // Bola dourada ocasional dá bônus sem mudar a regra da mão.
 lm = setup({ side: 'right', difficulty: 'normal' });
@@ -442,7 +467,7 @@ ball.golden = true;
 const scoreBeforeGolden = Model.state.score;
 forceBlockHit(lm, 50, true);
 ok(Model.state.score >= scoreBeforeGolden + 2 && Model.state.wave1.arenaMapPoints >= 2, 'bola dourada vale ponto do alvo + bônus');
-ok(Model.state.floatingTexts.some(item => item.text.includes('dourada')), 'bônus da bola dourada é comunicado na tela');
+ok(Model.state.floatingTexts.some(item => item.text === '+1 ★'), 'bônus da bola dourada aparece de forma sutil');
 
 
 // Mapa, cenário, boneco e fluxo sem travas.
@@ -463,9 +488,9 @@ const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf
 const controllerJs = fs.readFileSync(path.join(__dirname, '..', 'controller.js'), 'utf8');
 const viewJs = fs.readFileSync(path.join(__dirname, '..', 'view.js'), 'utf8');
 const modelJs = fs.readFileSync(path.join(__dirname, '..', 'model.js'), 'utf8');
-ok(indexHtml.includes('Arena por pontuação') && indexHtml.includes('10 pontos') && indexHtml.includes('cfgArenaProgression'), 'setup mostra regra por pontos e controle Constante/Crescente');
-ok(viewJs.includes('Mapa da aventura') && viewJs.includes('adventure-world') && viewJs.includes('10 pontos por mapa • sem tempo'), 'setup mostra mapa de verdade com meta por pontos');
-ok(viewJs.includes('drawArenaMapOverlay') && viewJs.includes('VOCÊ ESTÁ AQUI') && viewJs.includes('Próximo mapa:'), 'troca de mapa mostra mapa de progressão coerente');
+ok(indexHtml.includes('Arena por pontuação') && indexHtml.includes('10 • 15 • 20 • 25 • 30') && indexHtml.includes('5 vidas') && indexHtml.includes('cfgArenaProgression'), 'setup mostra jornada finita, vidas e Constante/Crescente');
+ok(viewJs.includes('Mapa da aventura') && viewJs.includes('adventure-world') && viewJs.includes('meta de ${world.goal} pontos'), 'setup mostra mapa de verdade com meta de cada mundo');
+ok(viewJs.includes('drawArenaMapOverlay') && viewJs.includes('arenaTransition') && viewJs.includes('CONQUISTA DESBLOQUEADA'), 'transição longa mostra caminho, próximo mapa e conquista dos planetas');
 ok(viewJs.includes('Corredor fechado com profundidade') && viewJs.includes('Parede final onde mora a parede de blocos'), 'cenário é corredor com parede de blocos no fundo');
 ok(viewJs.includes('drawArenaAvatar') && viewJs.includes('Cabeça de costas') && viewJs.includes('drawArenaCameraPip'), 'jogador vira boneco de costas e câmera real fica em PiP discreto');
 ok(viewJs.includes('options.blocks !== false') && viewJs.includes('drawArenaGame(st, w, h, { balls: false'), 'blocos ficam atrás do boneco e bolas passam na frente');
@@ -473,11 +498,11 @@ ok(!modelJs.includes('arena_paused_out_of_frame') && !modelJs.includes('arena_pa
 ok(controllerJs.includes('elapsed >= 700') && controllerJs.includes('jogo não') && !controllerJs.includes('arena_paused_out_of_frame'), 'entrada da Arena é orientação rápida, sem barreira');
 ok(viewJs.includes('arenaScenarioCache') && viewJs.includes('Fluidez primeiro') && viewJs.includes('arenaEnvironment(st)'), 'cenário cacheado por ambiente/tamanho/qualidade');
 ok(controllerJs.includes("st.focusMode !== 'arena_balls'") && controllerJs.includes('Arena NÃO roda por tempo'), 'timer não encerra a Arena; segue nos outros jogos');
-ok(viewJs.includes('Pontos do mapa') && viewJs.includes('arenaMapPoints'), 'HUD da Arena mostra pontos do mapa, sem contagem regressiva');
+ok(indexHtml.includes('hudLives') && indexHtml.includes('hudMap') && viewHtmlTopClean(indexHtml, viewJs), 'HUD separa vidas, pontos/meta e mapa no topo');
 ok(indexHtml.includes('Constante — só muda o ambiente') && indexHtml.includes('Crescente — acelera a cada mapa'), 'painel usa os nomes Constante e Crescente');
 ok(viewJs.includes('arenaPipCache') && viewJs.includes('pipIntervalMs'), 'PiP da câmera atualiza em ritmo reduzido');
 ok(controllerJs.includes('recordFrameTime'), 'qualidade adaptativa mede tempo de quadro');
-ok(viewJs.includes('aviso pequeno na lateral') || viewJs.includes('Aviso pequeno na lateral'), 'aviso de enquadramento fica lateral e pequeno');
+ok(viewJs.includes('const y = Math.max(84, h - 112)'), 'aviso de enquadramento fica embaixo, longe do topo');
 
 // Qualidade adaptativa: carga simulada reduz efeitos/PiP/resolução sem
 // mudar regra, velocidade ou boneco.
@@ -504,6 +529,105 @@ ok(Model.state.adaptiveQuality.level === 3 && Model.state.adaptiveQuality.effect
 forceBlockHit(lm, qualityNow + 50);
 ok(Model.state.wave1.arenaFragments.length === 0, 'qualidade mínima automática corta fragmentos sem cortar o ponto');
 ok(Model.state.wave1.arenaMapPoints === 1, 'ponto continua contando sob qualidade adaptativa');
+
+
+// Vidas, derrota acolhedora e tentar de novo sem recalibrar.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+Model.state.score = 37;
+Model.state.wave1.arenaMapPoints = 4;
+Model.state.wave1.arenaBestStreak = 6;
+Model.state.wave1.arenaLives = 1;
+ball = Model.state.wave1.arenaBalls[0];
+ball.state = 'incoming'; ball.z = 1.11; ball.missed = false; ball.lifeConsumed = false;
+const defeatEvents = Model.updateWave1Game(lm, W, H, 1000);
+ok(Model.state.wave1.phase === 'defeated' && Model.state.wave1.arenaOutcome === 'defeat' && Model.state.wave1.arenaLives === 0,
+  'zero vidas gera derrota');
+ok(defeatEvents.some(e => e.type === 'arena_defeat' && e.mapReached === 1 && e.bestStreak === 6),
+  'derrota informa mapa alcançado, pontos e melhor sequência');
+ok(Model.state.wave1.arenaBalls.length === 0, 'derrota para de lançar bolas');
+Model.updateWave1Game(lm, W, H, 5000);
+ok(Model.state.wave1.phase === 'defeated' && Model.state.wave1.arenaBalls.length === 0,
+  'depois da derrota nenhuma bola nova nasce sozinha');
+const defeatReport = Model.buildAndSaveReport();
+ok(defeatReport.arenaOutcome === 'defeat' && defeatReport.arenaLives === 0 && defeatReport.arenaMapReached === 1,
+  'tela final/relatório refletem a derrota sem religar relatórios');
+Model.restartArenaJourney(W, H, 6000);
+ok(Model.state.score === 0 && Model.state.wave1.arenaMapIndex === 0 && Model.state.wave1.arenaLives === 5 && !Model.state.wave1.arenaOutcome,
+  'tentar de novo reinicia mapa 1, pontuação e vidas cheias');
+ok(Model.state.wave1.phase === 'playing' && Model.state.wave1.arenaBalls.length === 1,
+  'tentar de novo volta a jogar sem recalibrar');
+
+// Mão errada que deixa passar perde vida; rebote não perde.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+ball = Model.state.wave1.arenaBalls[0];
+ball.state = 'incoming'; ball.z = 0.9; ball.x = 700; ball.y = 300; ball.interceptX = 700; ball.interceptY = 300; ball.r = 44;
+putHandOnBall(lm, 'left', ball);
+setArm(lm, 'right', [650, 360], [620, 470]);
+Model.updateWave1Game(lm, W, H, 50);
+ok(ball.state === 'incoming' && Model.state.wave1.arenaLives === 5, 'mão errada sozinha ainda não consome vida');
+ball.z = 1.11;
+Model.updateWave1Game(lm, W, H, 100);
+ok(Model.state.wave1.arenaLives === 4, 'mão errada sem rebote e bola passando consome 1 vida');
+ball.state = 'incoming'; ball.z = 0.9; ball.x = 700; ball.y = 300; ball.missed = false; ball.lifeConsumed = false;
+putHandOnBall(lm, 'right', ball);
+Model.updateWave1Game(lm, W, H, 150);
+ok(ball.state === 'outgoing' && Model.state.wave1.arenaLives === 4, 'rebote não consome vida');
+
+// Física dirigida pela mão: posição, contato, direção e força importam.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+const physicsBall = { x: 500, y: 300, r: 40 };
+const still = Model.computeArenaReturn(physicsBall, { x: 500, y: 300 }, { vx: 0, vy: 0, speed: 0 }, W, H);
+const sweepLeft = Model.computeArenaReturn(physicsBall, { x: 500, y: 300 }, { vx: -700, vy: 0, speed: 700 }, W, H);
+const sweepRight = Model.computeArenaReturn(physicsBall, { x: 500, y: 300 }, { vx: 700, vy: 0, speed: 700 }, W, H);
+ok(sweepLeft.aimX < still.aimX - 100 && sweepRight.aimX > still.aimX + 100,
+  'mão varrendo para esquerda/direita direciona a bola para lados diferentes');
+const contactRight = Model.computeArenaReturn(physicsBall, { x: 455, y: 300 }, { vx: 0, vy: 0, speed: 0 }, W, H);
+const contactLeft = Model.computeArenaReturn(physicsBall, { x: 545, y: 300 }, { vx: 0, vy: 0, speed: 0 }, W, H);
+ok(contactRight.aimX > still.aimX + 40 && contactLeft.aimX < still.aimX - 40,
+  'contato lateral empurra a mira para o lado do contato');
+const soft = Model.computeArenaReturn(physicsBall, { x: 500, y: 300 }, { vx: 80, vy: 0, speed: 80 }, W, H);
+const strong = Model.computeArenaReturn(physicsBall, { x: 500, y: 300 }, { vx: 1000, vy: 0, speed: 1000 }, W, H);
+ok(strong.speedFactor > soft.speedFactor && strong.speedFactor <= 1.30 && soft.speedFactor >= 0.92,
+  'velocidade da mão influencia a força dentro de limites seguros');
+ok(Model.arenaBlockAtAim(Model.state.wave1.arenaBlocks[0].x, Model.state.wave1.arenaBlocks[0].y).queueOrder === 1 &&
+   Model.arenaBlockAtAim(Model.state.wave1.arenaBlocks[9].x, Model.state.wave1.arenaBlocks[9].y).queueOrder === 10,
+  'mira diferente derruba alvo diferente da fila');
+ball = Model.state.wave1.arenaBalls[0];
+ball.state = 'outgoing'; ball.z = 0.05; ball.returnAimX = 140; ball.returnAimY = Model.state.wave1.arenaQueueY;
+ball.fromX = 500; ball.fromY = 300; ball.golden = false;
+const scoreBeforeWall = Model.state.score;
+const livesBeforeWall = Model.state.wave1.arenaLives;
+const wallEvents = Model.updateWave1Game(lm, W, H, 1000);
+ok(ball.state === 'wall_miss' && wallEvents.some(e => e.type === 'arena_wall_miss'),
+  'direção ruim bate na parede/fundo sem derrubar alvo');
+ok(Model.state.score === scoreBeforeWall && Model.state.wave1.arenaLives === livesBeforeWall,
+  'bater na parede não pontua nem consome vida');
+Model.updateWave1Game(lm, W, H, 1250);
+ok(ball.state === 'waiting' || ball.state === 'incoming', 'depois da parede o jogo continua sem travar');
+
+// Recuperação de vida respeita o teto.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+now = 0;
+completeCurrentMap();
+ok(Model.state.wave1.arenaLives === 5 && Model.state.wave1.arenaTransition.recoveredLife === false,
+  'completar mapa com vidas cheias não passa de 5');
+
+// Performance agressiva: um quadro muito ruim já corta enfeite.
+lm = setup({ side: 'right', difficulty: 'normal' });
+Model.startWave1Game(W, H, 0);
+Model.recordFrameTime(48, 20000);
+ok(Model.state.adaptiveQuality.level >= 1 && Model.state.adaptiveQuality.canvasMaxWidth <= 1024,
+  'queda forte de FPS reduz qualidade imediatamente');
+ok(!viewJs.includes('Seta de velocidade') && !viewJs.includes('bannerText') && viewJs.includes('anel fino no ponto do contato'),
+  'indicador de acerto é sutil, sem seta grande nem faixa duplicada');
+ok(indexHtml.includes('arenaOutcomeOverlay') && indexHtml.includes('btnArenaRetry') && indexHtml.includes('btnArenaFinish'),
+  'vitória/derrota têm tela final com tentar de novo e encerrar');
+ok(controllerJs.includes('restartArenaJourney') && controllerJs.includes('arena_life_lost') && controllerJs.includes('arena_defeat') && controllerJs.includes('arena_victory'),
+  'controller liga vidas, vitória, derrota e tentar de novo');
 
 // Regressão do congelamento relatado por Ueslei em 18/12/2026:
 // drawArenaHandFeedback usava `options` inexistente. Na transição
@@ -592,11 +716,17 @@ ok(Model.state.wave1.arenaMapPoints === 1, 'ponto continua contando sob qualidad
   // Mapa de fim de fase e Arena completa também renderizam em ciclos.
   ViewModel.state.wave1.phase = 'phase_clear';
   ViewModel.state.wave1.arenaMapVisible = true;
-  renderCycles('mapa entre ambientes', 'playing', fullLm, true, video, 8);
+  ViewModel.state.wave1.arenaTransition = { fromIndex: 3, toIndex: 4, startedAt: performance.now(), durationMs: 3500, recoveredLife: true, final: true };
+  renderCycles('transição celebrada para os planetas', 'playing', fullLm, true, video, 8);
+  ViewModel.state.wave1.phase = 'complete';
+  ViewModel.state.wave1.arenaOutcome = 'victory';
   ViewModel.state.wave1.arenaMapIndex = 4;
-  ViewModel.state.wave1.arenaCycle = 2;
   ViewModel.state.wave1.arenaStars = 3;
-  renderCycles('mapa orbital volta 2', 'playing', fullLm, true, video, 8);
+  renderCycles('vitória nos planetas sem volta infinita', 'playing', fullLm, true, video, 8);
+  ViewModel.state.wave1.phase = 'defeated';
+  ViewModel.state.wave1.arenaOutcome = 'defeat';
+  ViewModel.state.wave1.arenaLives = 0;
+  renderCycles('derrota acolhedora', 'playing', fullLm, true, video, 8);
   for (let mapIndex = 0; mapIndex < 5; mapIndex++) {
     ViewModel.state.wave1.phase = 'playing';
     ViewModel.state.wave1.arenaMapVisible = false;
