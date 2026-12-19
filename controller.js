@@ -667,6 +667,18 @@
 
   document.getElementById('btnStopSession').addEventListener('click', () => finishSession(true));
 
+  document.getElementById('btnArenaRetry').addEventListener('click', () => {
+    const st = Model.state;
+    if (st.phase !== 'playing' || st.focusMode !== 'arena_balls' || !st.wave1 || !st.wave1.arenaOutcome) return;
+    const dim = View.getCanvasDimensions();
+    Model.restartArenaJourney(dim.w, dim.h, performance.now());
+    View.updateArenaOutcome(st);
+    View.updateSessionHud(st);
+    View.playTone(st.audioEnabled, [440, 659.25], 'sine', 0.06, 0.12);
+  });
+
+  document.getElementById('btnArenaFinish').addEventListener('click', () => finishSession(false));
+
   document.getElementById('btnDownloadVideo').addEventListener('click', () => {
     triggerVideoDownload();
     const btn = document.getElementById('btnDownloadVideo');
@@ -1189,6 +1201,7 @@
     updateFullscreenDockUi();
 
     View.setArenaHudMode('playing');
+    View.updateArenaOutcome(st);
     View.applyProjectorHudStyle(st.projectorMode);
 
     const dim = View.resizeCanvas(Model, videoEl);
@@ -1220,13 +1233,16 @@
     if (isFinishing) return;
     const confirmArea = document.getElementById('therapistConfirmArea');
     if (confirmArea) confirmArea.classList.add('hidden');
+    const outcomeOverlay = document.getElementById('arenaOutcomeOverlay');
+    if (outcomeOverlay) outcomeOverlay.classList.add('hidden');
     isFinishing = true;
 
     try {
       await stopCanvasRecordingAsync(false);
       stopAllLoopsAndHardware();
 
-      if (!stoppedEarly) {
+      const arenaOutcome = Model.state.wave1 && Model.state.wave1.arenaOutcome;
+      if (!stoppedEarly && !arenaOutcome) {
         try {
           View.playTone(Model.state.audioEnabled, [523.25, 659.25, 783.99, 1046.5], 'triangle', 0.1, 0.24);
         } catch (e) {}
@@ -1465,8 +1481,21 @@
           if (ev.type === 'complete') scheduleFinishAfterWaveComplete();
         } else if (ev.type === 'arena_rebound') {
           View.playTone(st.audioEnabled, [330, 494], 'triangle', 0.045, 0.10);
+        } else if (ev.type === 'arena_life_lost') {
+          View.playTone(st.audioEnabled, [330, 262], 'sine', 0.07, 0.12);
+          View.updateSessionHud(st);
         } else if (ev.type === 'arena_missed') {
-          View.playTone(st.audioEnabled, [392, 330], 'sine', 0.06, 0.10);
+          View.playTone(st.audioEnabled, [392, 330], 'sine', 0.05, 0.09);
+        } else if (ev.type === 'arena_wall_miss') {
+          View.playTone(st.audioEnabled, [247], 'sine', 0.035, 0.07);
+        } else if (ev.type === 'arena_defeat') {
+          View.playTone(st.audioEnabled, [392, 330, 262], 'sine', 0.08, 0.18);
+          View.updateSessionHud(st);
+          View.updateArenaOutcome(st);
+        } else if (ev.type === 'arena_victory') {
+          View.playTone(st.audioEnabled, [523.25, 659.25, 783.99, 1046.5], 'triangle', 0.09, 0.22);
+          View.updateSessionHud(st);
+          View.updateArenaOutcome(st);
         } else if (ev.type === 'phase' && (ev.phase === 'arena_map_clear' || ev.phase === 'arena_phase_clear')) {
           View.playTone(st.audioEnabled, [523, 659, 784], 'triangle', 0.07, 0.16);
         } else if (ev.type === 'gentle') {
@@ -1477,7 +1506,7 @@
           View.playTone(st.audioEnabled, [880], 'sine', 0.08, 0.14);
         }
       });
-      if (events.length || now - lastWaveHudUpdate > 180) {
+      if (events.length || now - lastWaveHudUpdate > 250) {
         lastWaveHudUpdate = now;
         View.updateSessionHud(st);
         syncTherapistConfirmButton();
