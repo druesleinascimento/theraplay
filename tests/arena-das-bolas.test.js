@@ -492,7 +492,7 @@ ok(indexHtml.includes('Arena por pontuação') && indexHtml.includes('10 • 15 
 ok(viewJs.includes('Mapa da aventura') && viewJs.includes('adventure-world') && viewJs.includes('meta de ${world.goal} pontos'), 'setup mostra mapa de verdade com meta de cada mundo');
 ok(viewJs.includes('drawArenaMapOverlay') && viewJs.includes('arenaTransition') && viewJs.includes('CONQUISTA DESBLOQUEADA'), 'transição longa mostra caminho, próximo mapa e conquista dos planetas');
 ok(viewJs.includes('Corredor fechado com profundidade') && viewJs.includes('Parede final onde mora a parede de blocos'), 'cenário é corredor com parede de blocos no fundo');
-ok(viewJs.includes('drawArenaAvatar') && viewJs.includes('Cabeça de costas') && viewJs.includes('drawArenaCameraPip'), 'jogador vira boneco de costas e câmera real fica em PiP discreto');
+ok(viewJs.includes('drawArenaAvatar') && viewJs.includes('Silhueta humana de costas') && viewJs.includes('drawArenaCameraPip'), 'jogador vira silhueta humana de costas e PiP fica opcional');
 ok(viewJs.includes('options.blocks !== false') && viewJs.includes('drawArenaGame(st, w, h, { balls: false'), 'blocos ficam atrás do boneco e bolas passam na frente');
 ok(!modelJs.includes('arena_paused_out_of_frame') && !modelJs.includes('arena_paused_no_hands'), 'modelo não pausa mais a Arena por enquadramento ou mãos');
 ok(controllerJs.includes('elapsed >= 700') && controllerJs.includes('jogo não') && !controllerJs.includes('arena_paused_out_of_frame'), 'entrada da Arena é orientação rápida, sem barreira');
@@ -500,9 +500,57 @@ ok(viewJs.includes('arenaScenarioCache') && viewJs.includes('Fluidez primeiro') 
 ok(controllerJs.includes("st.focusMode !== 'arena_balls'") && controllerJs.includes('Arena NÃO roda por tempo'), 'timer não encerra a Arena; segue nos outros jogos');
 ok(indexHtml.includes('hudLives') && indexHtml.includes('hudMap') && viewHtmlTopClean(indexHtml, viewJs), 'HUD separa vidas, pontos/meta e mapa no topo');
 ok(indexHtml.includes('Constante — só muda o ambiente') && indexHtml.includes('Crescente — acelera a cada mapa'), 'painel usa os nomes Constante e Crescente');
-ok(viewJs.includes('arenaPipCache') && viewJs.includes('pipIntervalMs'), 'PiP da câmera atualiza em ritmo reduzido');
+ok(viewJs.includes('arenaPipCache') && viewJs.includes('pipIntervalMs') && indexHtml.includes('cfgShowCameraPip') && !indexHtml.includes('id="cfgShowCameraPip" type="checkbox" class="w-4 h-4 accent-emerald-400" checked'), 'PiP fora da gameplay por padrão, com opção desligada do terapeuta');
 ok(controllerJs.includes('recordFrameTime'), 'qualidade adaptativa mede tempo de quadro');
 ok(viewJs.includes('const y = Math.max(84, h - 112)'), 'aviso de enquadramento fica embaixo, longe do topo');
+
+// Otimização máxima: desenho, corpo e bolas têm ritmos separados.
+// Personagem interpola entre leituras com previsão curta e limitada.
+lm = setup({ side: 'right', difficulty: 'normal' });
+const poseA = baseLandmarks();
+const poseB = baseLandmarks();
+poseB[16].x += 0.08;
+poseB[16].y -= 0.04;
+Model.updateSmoothedLandmarks(poseA, 1000);
+Model.updateSmoothedLandmarks(poseB, 1040);
+const interpolated = Model.getInterpolatedLandmarks(1060);
+ok(Model.state.poseFps >= 20 && Model.state.poseFps <= 30, 'HUD separa leituras do corpo por segundo do FPS de desenho');
+ok(interpolated[16].x > Model.state.smoothedLandmarks[16].x && interpolated[16].x - Model.state.smoothedLandmarks[16].x <= 0.046,
+  'personagem/mãos interpolam entre leituras sem fugir');
+const staleInterpolated = Model.getInterpolatedLandmarks(1400);
+ok(Math.abs(staleInterpolated[16].x - interpolated[16].x) < 0.02, 'previsão para quando a leitura do corpo fica velha');
+ok(indexHtml.includes('hudPoseFps') && viewJs.includes('Q${adaptiveLevel}'), 'HUD discreto mostra desenho, corpo e qualidade Q');
+ok(controllerJs.includes('getInterpolatedLandmarks(now)') && controllerJs.includes('targetWidth = Model.state.ecoThrottle || qualityLevel >= 2 ? 256 : 320'),
+  'desenho/bolas não esperam a leitura do corpo e entrada da câmera fica leve');
+ok(controllerJs.includes('aiInputCanvas.width !== targetWidth'), 'canvas de leitura não é realocado a cada quadro');
+
+// Bolas contínuas: quadro irregular anda pela distância do tempo real,
+// sem salto nem câmera lenta, e sem duplicar vida/evento.
+function ballDistanceAfter(frames) {
+  const localLm = setup({ side: 'right', difficulty: 'normal' });
+  Model.startWave1Game(W, H, 0);
+  const localBall = Model.state.wave1.arenaBalls[0];
+  localBall.state = 'incoming';
+  localBall.z = 0.10;
+  localBall.requiredSide = 'left';
+  let t = 0;
+  frames.forEach(dt => { t += dt; Model.updateWave1Game(localLm, W, H, t); });
+  return { z: localBall.z, lives: Model.state.wave1.arenaLives, state: localBall.state };
+}
+const regularBalls = ballDistanceAfter([16.7, 16.7, 16.7, 16.7, 16.7, 16.7]);
+const irregularBalls = ballDistanceAfter([5, 45, 8, 32, 10.2]);
+ok(Math.abs(regularBalls.z - irregularBalls.z) < 0.012, 'bolas andam contínuas sob quadros irregulares');
+ok(regularBalls.lives === 5 && irregularBalls.lives === 5, 'passos estáveis não duplicam perda de vida');
+
+// Visual: proximidade por cor/alpha e volta transparente.
+const farVisual = Model.arenaBallVisual({ state: 'incoming', z: 0.05 });
+const nearVisual = Model.arenaBallVisual({ state: 'incoming', z: 1.0 });
+const outgoingVisual = Model.arenaBallVisual({ state: 'outgoing', z: 0.5 });
+ok(farVisual.alpha < nearVisual.alpha && farVisual.shade < nearVisual.shade, 'bola longe clara/apagada e perto escura/saturada');
+ok(outgoingVisual.alpha >= 0.50 && outgoingVisual.alpha <= 0.68 && outgoingVisual.outgoing, 'bola rebatida fica levemente transparente até o alvo');
+ok(avatar.silhouette === 'human' && avatar.opacity < 1 && avatar.handOpacity === 1, 'personagem humano levemente transparente com mãos legíveis');
+ok(viewJs.includes('arenaBallSprite') && viewJs.includes('arenaBlockSprite') && viewJs.includes('arenaSpriteCache'), 'bolas e alvos usam peças pré-desenhadas reaproveitadas');
+ok(!viewJs.includes('drawArenaCapsule(a, b, width, color, highlight)'), 'personagem não usa mais cápsula com sombra/highlight caro por quadro');
 
 // Qualidade adaptativa: carga simulada reduz efeitos/PiP/resolução sem
 // mudar regra, velocidade ou boneco.
@@ -750,7 +798,7 @@ ok(controllerJs.includes('restartArenaJourney') && controllerJs.includes('arena_
   ok(ViewModel.state.renderErrorCount > 0 && ViewModel.state.lastRenderError.includes('boneco'),
     'erro de desenho vira diagnóstico discreto e o jogo continua');
 
-  ok((viewJs.match(/if \(options\.balls !== false\) \(g\.arenaBalls/g) || []).length === 1,
+  ok((viewJs.match(/if \(options\.balls !== false\) \{/g) || []).length === 1 && !viewJs.includes('options.lightweight'),
     'feedback das mãos não usa mais variável inexistente');
   ok(controllerJs.includes('arenaCalibrationWatchdog') && controllerJs.includes('950'),
     'calibração da Arena tem saída automática independente do desenho');

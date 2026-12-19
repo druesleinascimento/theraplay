@@ -8,8 +8,8 @@
   const inputPatientEl = document.getElementById('inputPatient');
 
   const aiInputCanvas = document.createElement('canvas');
-  aiInputCanvas.width = 384;
-  aiInputCanvas.height = 216;
+  aiInputCanvas.width = 320;
+  aiInputCanvas.height = 180;
   const aiInputCtx = aiInputCanvas.getContext('2d', { alpha: false });
 
   let poseInstance = null;
@@ -510,6 +510,8 @@
     cfg.side = ['right', 'left', 'bilateral', 'alternating'].includes(val('cfgSide')) ? val('cfgSide') : 'alternating';
     cfg.difficulty = ['easy', 'normal', 'hard'].includes(val('cfgDifficulty')) ? val('cfgDifficulty') : 'normal';
     cfg.arenaProgression = val('cfgArenaProgression') === 'crescente' ? 'crescente' : 'constant';
+    const cameraPipEl = document.getElementById('cfgShowCameraPip');
+    cfg.showCameraPip = !!(cameraPipEl && cameraPipEl.checked);
     cfg.loadType = val('cfgLoadType') || 'sem carga';
     cfg.loadValue = String(val('cfgLoadValue') || '').replace(/[<>]/g, '').trim().slice(0, 24);
     cfg.sets = Math.round(num('cfgSets', 2, 1, 10));
@@ -522,7 +524,7 @@
   }
 
   [
-    'cfgPresentation', 'cfgLightweight', 'cfgPosition', 'cfgSide', 'cfgDifficulty', 'cfgArenaProgression',
+    'cfgPresentation', 'cfgLightweight', 'cfgShowCameraPip', 'cfgPosition', 'cfgSide', 'cfgDifficulty', 'cfgArenaProgression',
     'cfgLoadType', 'cfgLoadValue', 'cfgSets', 'cfgReps',
     'cfgUpSec', 'cfgHoldSec', 'cfgDownSec', 'cfgRestSec'
   ].forEach(id => {
@@ -954,9 +956,18 @@
     const vw = videoEl.videoWidth || 640;
     const vh = videoEl.videoHeight || 360;
     const aspect = vw / vh;
-    aiInputCanvas.width = 384;
-    aiInputCanvas.height = Math.max(216, Math.round(384 / aspect));
-    Model.state.perf.aiInputRes = `${aiInputCanvas.width}×${aiInputCanvas.height}`;
+    // Entrada menor para o reconhecimento devolver leituras mais frequentes.
+    // Em carga alta, reduz mais um degrau antes de mexer no jogo.
+    const qualityLevel = Model.state.adaptiveQuality ? Model.state.adaptiveQuality.level || 0 : 0;
+    const targetWidth = Model.state.ecoThrottle || qualityLevel >= 2 ? 256 : 320;
+    const targetHeight = Math.max(144, Math.round(targetWidth / aspect));
+    // Não redimensionar a cada leitura: trocar width/height limpa e
+    // realoca o canvas, roubando tempo justamente do rastreio.
+    if (aiInputCanvas.width !== targetWidth || aiInputCanvas.height !== targetHeight) {
+      aiInputCanvas.width = targetWidth;
+      aiInputCanvas.height = targetHeight;
+      Model.state.perf.aiInputRes = `${aiInputCanvas.width}×${aiInputCanvas.height}`;
+    }
     aiInputCtx.drawImage(videoEl, 0, 0, aiInputCanvas.width, aiInputCanvas.height);
   }
 
@@ -1301,7 +1312,7 @@
     }
     if (epoch !== undefined && epoch !== sessionEpoch) return;
     if (Model.state.phase === 'calibrating' || Model.state.phase === 'playing') {
-      aiLoopTimer = setTimeout(() => aiLoop(epoch), Model.state.ecoThrottle ? 40 : 22);
+      aiLoopTimer = setTimeout(() => aiLoop(epoch), Model.state.ecoThrottle ? 18 : 6);
     }
   }
 
@@ -1330,6 +1341,7 @@
     const now = performance.now();
     // Qualidade adaptativa por tempo de quadro: sob carga, o modelo
     // simplifica efeitos/PiP/resolução futura sem tocar no rastreio.
+    st.renderDtMs = lastRenderFrameAt ? Math.max(1, Math.min(100, now - lastRenderFrameAt)) : 16.7;
     if (lastRenderFrameAt && typeof Model.recordFrameTime === 'function') {
       Model.recordFrameTime(now - lastRenderFrameAt, now);
     }
@@ -1356,7 +1368,10 @@
       }
     }
 
-    const landmarks = st.smoothedLandmarks;
+    const rawLandmarks = st.smoothedLandmarks;
+    const landmarks = st.phase === 'playing' && st.focusMode === 'arena_balls' && typeof Model.getInterpolatedLandmarks === 'function'
+      ? Model.getInterpolatedLandmarks(now)
+      : rawLandmarks;
     const personDetected = !!(landmarks && landmarks.length > 0 && (now - st.lastAiUpdateTime < 1500));
 
     // CALIBRAÇÃO
@@ -1506,7 +1521,7 @@
           View.playTone(st.audioEnabled, [880], 'sine', 0.08, 0.14);
         }
       });
-      if (events.length || now - lastWaveHudUpdate > 250) {
+      if (events.length || now - lastWaveHudUpdate > 500) {
         lastWaveHudUpdate = now;
         View.updateSessionHud(st);
         syncTherapistConfirmButton();
