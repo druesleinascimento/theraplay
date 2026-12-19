@@ -653,6 +653,11 @@
   document.getElementById('btnToggleQuality').addEventListener('click', () => {
     Model.state.qualityMode = Model.state.qualityMode === 'hd' ? 'balanced' : 'hd';
     refreshDeviceProfile(true);
+    // Mudança relevante de configuração: a varredura pode provar de novo
+    // um degrau que tinha sido reprovado na sessão.
+    if (typeof Model.noteFrameBudgetContextChange === 'function') {
+      Model.noteFrameBudgetContextChange('qualidade manual mudou; varredura pode provar degrau de novo');
+    }
     View.updateHardwareLabels(Model.state);
   });
 

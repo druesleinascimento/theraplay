@@ -180,6 +180,8 @@ check('indicador mostra desenho, corpo real, gerados, degrau e direção sem pol
   assert.match(view, /hudIntervalMs/);
   assert.match(view, /D\$\{budget\.rung\}\/\$\{budget\.ceiling\} \$\{budget\.direction\}/);
   assert.match(view, /não são leituras reais/);
+  assert.match(view, /Varredura contínua de desempenho/);
+  assert.match(view, /teto aprendido/);
 });
 
 console.log(`OK — ${checks} verificações do layout no celular passaram.`);

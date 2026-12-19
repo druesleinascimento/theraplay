@@ -502,7 +502,7 @@ window.TheraView = (function () {
       }
       const statusRow = hudElement('hudStatusRow');
       if (statusRow) {
-        statusRow.title = `Meta 60 fps • Desenho apresentado média↓mínimo • Corpo real média↓mínimo • Gerados/completados por segundo (não são leituras reais) • ${profile.label || 'Notebook'} • Degrau ${budget.rung}/${budget.ceiling} ${budget.direction}: ${budget.reason || ''} • Q${adaptiveLevel} • Câmera ${state.perf ? state.perf.actualCameraRes : '--'} • Entrada ${state.perf ? state.perf.aiInputRes : '--'} • ${state.perf ? state.perf.poseModelLabel : ''} • Gravação ${state.perf ? state.perf.recordingLabel : ''}`;
+        statusRow.title = `Meta 60 fps • Varredura contínua de desempenho (${budget.scanCount || 0} varreduras) • Desenho apresentado média↓mínimo • Corpo real média↓mínimo • Gerados/completados por segundo (não são leituras reais) • ${profile.label || 'Notebook'} • Degrau ${budget.rung}/${budget.ceiling}${typeof budget.learnedCeiling === 'number' ? ` (teto aprendido; aparelho até ${budget.deviceCeiling})` : ''} ${budget.direction}: ${budget.reason || ''} • Q${adaptiveLevel} • Câmera ${state.perf ? state.perf.actualCameraRes : '--'} • Entrada ${state.perf ? state.perf.aiInputRes : '--'} • ${state.perf ? state.perf.poseModelLabel : ''} • Gravação ${state.perf ? state.perf.recordingLabel : ''}`;
       }
     }
     const recBadge = hudElement('hudRecBadge');

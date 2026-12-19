@@ -745,22 +745,31 @@ ok(Model.state.frameBudget.rung === 0 && Model.frameBudgetSettings().canvasScale
 feedFrames(0, 3983);
 ok(Model.state.frameBudget.rung === 0, 'celular não sobe antes da janela estável completa');
 feedFrames(4000, 4017);
-ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.direction === 'subindo',
-  'celular sobe só um degrau depois de janela estável com folga');
-feedFrames(4033, 8983);
+ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.direction === 'provando degrau' &&
+  Model.state.frameBudget.trialRung === 1 && Model.state.frameBudget.trialFromRung === 0,
+  'celular sobe só um degrau com folga e entra em prova do degrau');
+feedFrames(4033, 7017);
+ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.trialRung === null &&
+  Model.state.frameBudget.safeRung === 1,
+  'degrau que aguenta a prova vira degrau seguro');
+feedFrames(7033, 8983);
 ok(Model.state.frameBudget.rung === 1, 'espera entre subidas impede oscilação rápida');
 feedFrames(9000, 9017);
 ok(Model.state.frameBudget.rung === 2, 'celular sobe o segundo degrau após nova janela e espera');
 feedFrames(9033, 20000);
 ok(Model.state.frameBudget.rung === 2 && Model.state.frameBudget.ceiling === 2,
   'celular respeita o teto seguro do aparelho');
+const scansAtCeiling = Model.state.frameBudget.scanCount;
+feedFrames(20017, 25000);
+ok(Model.state.frameBudget.scanCount > scansAtCeiling && Model.state.frameBudget.direction === 'estável',
+  'varredura continua durante toda a partida mesmo já estável no teto');
 ok(Model.aiInputWidthFor(phoneProfile, 20, 1) === 256 && Model.aiTargetFps(phoneProfile, 20, 1) === 22 &&
   Model.recordingSettingsFor(phoneProfile).fps === 24,
   'degrau alto do celular libera entrada, leitura e gravação aos poucos');
 
 Model.applyDeviceProfile(tabletProfile);
 lm = setup({ side: 'right', difficulty: 'normal' });
-feedFrames(0, 13000);
+feedFrames(0, 13500);
 ok(Model.state.frameBudget.rung === 3 && Model.state.frameBudget.ceiling === 3,
   'tablet sobe gradualmente até o teto 3');
 Model.applyDeviceProfile(notebookProfile);
@@ -784,15 +793,90 @@ feedFrames(10017, 14000, 1000 / 60, 6);
 ok(Model.state.frameBudget.rung >= 1, 'com folga real sustentada, volta a subir');
 const rungBeforeHitch = Model.state.frameBudget.rung;
 Model.recordFrameTime(55, 14100, 30);
-ok(Model.state.frameBudget.rung < rungBeforeHitch && Model.state.frameBudget.direction === 'protegendo 60',
-  'estouro desce rápido e entra em proteção de 60');
+ok(Model.state.frameBudget.rung < rungBeforeHitch && Model.state.frameBudget.direction === 'protegendo 60' &&
+  Model.state.frameBudget.learnedCeiling === null,
+  'estouro depois da prova aprovada desce protegendo 60 sem virar teto aprendido');
 const protectedRung = Model.state.frameBudget.rung;
 feedFrames(14117, 20000, 1000 / 60, 6);
-ok(Model.state.frameBudget.rung === protectedRung,
-  'depois de descer, fica um tempo sem tentar subir');
+ok(Model.state.frameBudget.rung === protectedRung && Model.state.frameBudget.learnedCeiling === null,
+  'depois do pico, fica um tempo protegendo 60 antes de tentar subir');
 ok(controllerJs.includes('Model.state.phase === \'calibrating\'') &&
   controllerJs.includes('Degrau que exige resize vale na próxima calibração/sessão'),
   'resize de degrau não muda canvas no meio da partida/gravação');
+
+// Varredura contínua com aprendizado: subir, provar, reprovar, voltar ao
+// seguro e não repetir o degrau reprovado a cada poucos segundos.
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+feedFrames(0, 4517, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.direction === 'provando degrau',
+  'varredura sobe um pouquinho no visual quando acha folga');
+Model.recordFrameTime(55, 4600, 30);
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.ceiling === 0 &&
+  Model.state.frameBudget.deviceCeiling === 2 && Model.state.frameBudget.learnedCeiling === 0 &&
+  Model.state.frameBudget.direction === 'teto aprendido' && Model.state.frameBudget.failedRungs[1] === 1 &&
+  Model.state.frameBudget.retryNotBefore >= 34600,
+  'queda pós-subida volta ao degrau seguro anterior e marca teto aprendido');
+const scansAfterLearned = Model.state.frameBudget.scanCount;
+feedFrames(4617, 20000, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.direction === 'teto aprendido' &&
+  Model.state.frameBudget.scanCount > scansAfterLearned,
+  'varredura continua, mas não repete degrau reprovado em loop');
+feedFrames(20017, 34583, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 0, 'espera longa do teto aprendido ainda segura a nova tentativa');
+feedFrames(34600, 35050, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.learnedCeiling === null &&
+  Model.state.frameBudget.direction === 'provando degrau',
+  'depois da espera longa, varredura pode provar o degrau de novo');
+
+// Folga excepcional sustentada reabre antes da espera longa, mas só
+// depois de provar folga de verdade por uma janela longa.
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+feedFrames(0, 4517, 1000 / 60, 8);
+Model.recordFrameTime(55, 4600, 30);
+feedFrames(4617, 15500, 1000 / 60, 6);
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.learnedCeiling === 0,
+  'folga excepcional curta ainda não reabre o degrau reprovado');
+feedFrames(15517, 18017, 1000 / 60, 6);
+ok(Model.state.frameBudget.rung === 1 && Model.state.frameBudget.learnedCeiling === null,
+  'folga excepcional sustentada permite nova prova antes da espera longa');
+
+// Pico isolado fora da prova protege 60, mas não vira teto aprendido.
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+feedFrames(0, 13500, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 2 && Model.state.frameBudget.trialRung === null,
+  'pico isolado será testado depois da prova aprovada');
+Model.recordFrameTime(55, 13600, 30);
+ok(Model.state.frameBudget.rung < 2 && Model.state.frameBudget.direction === 'protegendo 60' &&
+  Model.state.frameBudget.learnedCeiling === null && Model.state.frameBudget.isolatedDropCount === 1,
+  'pico isolado desce protegendo 60 sem condenar o degrau');
+feedFrames(13617, 22500, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung >= 1 && Model.state.frameBudget.learnedCeiling === null,
+  'depois do pico isolado, varredura pode subir de novo');
+
+// Mudança relevante e nova sessão liberam nova varredura/prova.
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+feedFrames(0, 4517, 1000 / 60, 8);
+Model.recordFrameTime(55, 4600, 30);
+Model.noteFrameBudgetContextChange('contexto mudou no teste', 5000);
+ok(Model.state.frameBudget.learnedCeiling === null && Model.state.frameBudget.direction === 'medindo',
+  'mudança relevante limpa o teto aprendido da sessão');
+feedFrames(5017, 16017, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 1, 'após mudança relevante, varredura prova o degrau de novo');
+Model.applyDeviceProfile(phoneProfile);
+lm = setup({ side: 'right', difficulty: 'normal' });
+ok(Model.state.frameBudget.rung === 0 && Model.state.frameBudget.learnedCeiling === null &&
+  Model.state.frameBudget.scanCount === 0,
+  'nova sessão nasce na régua baixa e pode varrer de novo');
+feedFrames(0, 4517, 1000 / 60, 8);
+ok(Model.state.frameBudget.rung === 1, 'nova sessão sobe de novo quando a varredura acha folga');
+ok(modelJs.includes('provando degrau') && modelJs.includes('teto aprendido') &&
+  viewJs.includes('Varredura contínua de desempenho') && viewJs.includes('teto aprendido'),
+  'indicador discreto mostra varredura, prova e teto aprendido sem poluir o topo');
+
 
 
 // Vidas, derrota acolhedora e tentar de novo sem recalibrar.

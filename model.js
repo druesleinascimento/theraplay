@@ -669,8 +669,10 @@ window.TheraModel = (function () {
   // Geração leve de quadros + escada de orçamento (meta: 60 fps)
   // -------------------------------------------------------------------
   // Régua toda para baixo primeiro: todo aparelho nasce no degrau 0.
-  // Só sobe um degrau por vez depois de janela estável com folga real
-  // de trabalho; se estourar o orçamento, desce rápido e protege 60.
+  // Durante toda a partida, varreduras curtas miram 60: com folga real
+  // sobe um pouquinho no visual e prova o degrau; se perder desempenho
+  // logo depois de subir, volta ao degrau seguro e aprende esse teto na
+  // sessão, sem ficar tentando o mesmo degrau a cada poucos segundos.
   const PRESENTATION_TARGET_FPS = 60;
   const PRESENTATION_FRAME_MS = 1000 / PRESENTATION_TARGET_FPS;
   const FRAME_BUDGET_RUNGS = [
@@ -688,16 +690,44 @@ window.TheraModel = (function () {
     if (p.key === 'notebook_balanced') return 3;
     return 4;
   }
+  function effectiveFrameBudgetCeiling(budget) {
+    const deviceCeiling = typeof budget.deviceCeiling === 'number'
+      ? budget.deviceCeiling
+      : (typeof budget.ceiling === 'number' ? budget.ceiling : 4);
+    const learned = typeof budget.learnedCeiling === 'number'
+      ? budget.learnedCeiling
+      : deviceCeiling;
+    return Math.max(0, Math.min(deviceCeiling, learned));
+  }
   function ensureFrameBudget(profile) {
     const p = profile || state.deviceProfile || {};
     if (!state.frameBudget || state.frameBudget.profileKey !== (p.key || 'notebook')) {
+      const deviceCeiling = frameBudgetCeilingFor(p);
       state.frameBudget = {
         profileKey: p.key || 'notebook',
         rung: 0,
-        ceiling: frameBudgetCeilingFor(p),
+        // ceiling é o teto efetivo da varredura; deviceCeiling é o teto
+        // máximo do aparelho e learnedCeiling é o que a sessão aprendeu.
+        ceiling: deviceCeiling,
+        deviceCeiling,
+        learnedCeiling: null,
+        safeRung: 0,
+        trialRung: null,
+        trialFromRung: null,
+        trialStartedAt: 0,
+        trialUntil: 0,
+        failedRungs: {},
+        lastFailedRung: null,
+        retryNotBefore: 0,
+        exceptionalSince: null,
+        scanCount: 0,
+        lastScanAt: null,
+        nextScanAt: null,
+        lastScanDecision: 'medindo',
+        isolatedDropCount: 0,
         direction: 'medindo',
-        reason: 'nasceu no degrau mais leve para estabilizar 60',
-        stableSince: 0,
+        reason: 'nasceu no degrau mais leve; varredura contínua mirando 60',
+        stableSince: null,
         lastChangeAt: 0,
         protectUntil: 0,
         overStreak: 0,
@@ -705,18 +735,53 @@ window.TheraModel = (function () {
         frameMsAvg: PRESENTATION_FRAME_MS
       };
     } else {
-      state.frameBudget.ceiling = frameBudgetCeilingFor(p);
-      state.frameBudget.rung = Math.min(state.frameBudget.rung, state.frameBudget.ceiling);
+      const budget = state.frameBudget;
+      budget.deviceCeiling = frameBudgetCeilingFor(p);
+      if (typeof budget.learnedCeiling !== 'number') budget.learnedCeiling = null;
+      if (typeof budget.safeRung !== 'number') budget.safeRung = budget.rung || 0;
+      if (!budget.failedRungs) budget.failedRungs = {};
+      budget.ceiling = effectiveFrameBudgetCeiling(budget);
+      budget.rung = Math.min(budget.rung, budget.ceiling);
     }
     return state.frameBudget;
   }
   function resetFrameBudget(profile) {
+    // Nova sessão/perfil pode varrer de novo: o teto aprendido é só da
+    // sessão anterior e não condena o aparelho para sempre.
     state.frameBudget = null;
     return ensureFrameBudget(profile);
   }
+  function noteFrameBudgetContextChange(reason, now) {
+    // Mudança relevante (nova calibração/sessão, troca de modo/perfil)
+    // libera uma nova prova do degrau reprovado, sem apagar a régua atual.
+    const budget = ensureFrameBudget();
+    const at = typeof now === 'number' ? now : performance.now();
+    budget.learnedCeiling = null;
+    budget.retryNotBefore = 0;
+    budget.exceptionalSince = null;
+    budget.trialRung = null;
+    budget.trialFromRung = null;
+    budget.trialUntil = 0;
+    budget.ceiling = effectiveFrameBudgetCeiling(budget);
+    budget.direction = 'medindo';
+    budget.reason = reason || 'contexto mudou; varredura pode provar degrau de novo';
+    budget.stableSince = null;
+    budget.lastChangeAt = at;
+    syncQualityFromBudget();
+    return budget;
+  }
   function frameBudgetSettings(profile) {
     const budget = ensureFrameBudget(profile);
-    return { ...FRAME_BUDGET_RUNGS[budget.rung], ceiling: budget.ceiling, direction: budget.direction, reason: budget.reason };
+    return {
+      ...FRAME_BUDGET_RUNGS[budget.rung],
+      ceiling: budget.ceiling,
+      deviceCeiling: budget.deviceCeiling,
+      learnedCeiling: budget.learnedCeiling,
+      safeRung: budget.safeRung,
+      trialRung: budget.trialRung,
+      direction: budget.direction,
+      reason: budget.reason
+    };
   }
   function syncQualityFromBudget() {
     const budget = ensureFrameBudget();
@@ -737,12 +802,14 @@ window.TheraModel = (function () {
   }
   function setFrameBudgetRung(rung, now, direction, reason) {
     const budget = ensureFrameBudget();
+    budget.ceiling = effectiveFrameBudgetCeiling(budget);
     const next = Math.max(0, Math.min(budget.ceiling, rung | 0));
     const changed = next !== budget.rung;
     budget.rung = next;
     budget.direction = direction;
     budget.reason = reason;
-    budget.stableSince = 0;
+    budget.lastScanDecision = direction;
+    budget.stableSince = null;
     budget.overStreak = 0;
     if (changed) budget.lastChangeAt = now;
     if (direction === 'protegendo 60') budget.protectUntil = now + 8000;
@@ -817,6 +884,11 @@ window.TheraModel = (function () {
       lastGenerated: gen.lastGenerated,
       budgetRung: budget.rung,
       budgetCeiling: budget.ceiling,
+      budgetDeviceCeiling: budget.deviceCeiling,
+      budgetLearnedCeiling: budget.learnedCeiling,
+      budgetSafeRung: budget.safeRung,
+      budgetTrialRung: budget.trialRung,
+      budgetScanCount: budget.scanCount || 0,
       budgetDirection: budget.direction,
       budgetReason: budget.reason
     };
@@ -1570,6 +1642,14 @@ window.TheraModel = (function () {
       frameBudgetCeiling,
       stableWindowMs: 4000,
       upCooldownMs: 5000,
+      // Varredura contínua: janela curta de decisão durante toda a
+      // partida, prova depois de subir e espera longa/progressiva se o
+      // degrau novo derrubar o desempenho.
+      scanIntervalMs: 500,
+      trialWindowMs: 3000,
+      learnedRetryBaseMs: 30000,
+      learnedRetryMaxMs: 120000,
+      exceptionalWindowMs: 12000,
       lightweight: frameBudgetCeiling <= 2,
       cameraWidth: 640,
       cameraHeight: 360,
@@ -1614,14 +1694,14 @@ window.TheraModel = (function () {
       });
     } else if ((cores > 0 && cores <= 4) || (memory > 0 && memory <= 4)) {
       profile = deviceProfileBase('notebook_balanced', 'Notebook equilibrado', 'Notebook', 3, {
-        stableWindowMs: 2500, upCooldownMs: 3500,
+        stableWindowMs: 2500, upCooldownMs: 3500, scanIntervalMs: 500, trialWindowMs: 2000,
         aiInputWidth: 288, poseTargetFps: 24, poseMinYieldMs: 10,
         recordFps: 24, recordBitrate: 1800000
       });
     } else {
       profile = deviceProfileBase('notebook', 'Notebook', 'Notebook', 4, {
         lightweight: false,
-        stableWindowMs: 1500, upCooldownMs: 2000,
+        stableWindowMs: 1500, upCooldownMs: 2000, scanIntervalMs: 250, trialWindowMs: 1500,
         aiInputWidth: 320, poseTargetFps: 30, poseMinYieldMs: 8,
         recordFps: 30, recordBitrate: 2500000
       });
@@ -1724,17 +1804,79 @@ window.TheraModel = (function () {
     if (waveCfg().lightweight) return 0;
     return frameBudgetSettings().effectsScale;
   }
-  // Orçamento rígido de 16,7 ms com histerese:
-  // - sobe só com intervalo perto de 60 E trabalho do quadro com folga,
-  //   sustentados pela janela do aparelho e após a espera entre subidas;
-  // - desce rápido quando o intervalo ou o trabalho estouram;
+  // Varredura contínua com orçamento rígido de 16,7 ms e aprendizado:
+  // - janelas curtas e regulares durante toda a partida miram 60;
+  // - com folga real, sobe um pouquinho no visual e entra em prova;
+  // - se a prova derrubar o desempenho, volta ao degrau seguro anterior
+  //   e marca teto aprendido da sessão, com espera longa/progressiva;
+  // - pico isolado fora da prova desce/protege, mas não condena o degrau;
   // - faixa do meio não muda nada, para não oscilar.
-  // Nunca altera velocidade da bola, vidas ou regra do jogo.
+  // Nunca altera velocidade da bola, vidas ou regra do jogo. Resolução
+  // interna que exige resize continua valendo só na próxima
+  // calibração/sessão; efeitos/detalhe/PiP/HUD seguros mudam na partida.
+  function frameBudgetScanDue(budget, profile, at) {
+    const interval = Math.max(100, profile.scanIntervalMs || 500);
+    if (typeof budget.nextScanAt !== 'number') {
+      budget.lastScanAt = at;
+      budget.nextScanAt = at + interval;
+      budget.scanCount = (budget.scanCount || 0) + 1;
+      return true;
+    }
+    if (at >= budget.nextScanAt) {
+      budget.lastScanAt = at;
+      // Grade fixa de varredura: avança pelos encaixes vencidos sem
+      // derivar alguns ms a cada janela e sem rajada de decisões.
+      do { budget.nextScanAt += interval; } while (budget.nextScanAt <= at);
+      budget.scanCount = (budget.scanCount || 0) + 1;
+      return true;
+    }
+    return false;
+  }
+  function completeFrameBudgetTrial(budget, at) {
+    if (typeof budget.trialRung !== 'number' || at <= (budget.trialUntil || 0)) return false;
+    budget.safeRung = Math.max(budget.safeRung || 0, budget.trialRung);
+    budget.trialRung = null;
+    budget.trialFromRung = null;
+    budget.trialStartedAt = 0;
+    budget.trialUntil = 0;
+    budget.direction = budget.rung >= budget.ceiling ? 'estável' : 'medindo';
+    budget.reason = budget.rung >= budget.ceiling
+      ? 'degrau provado; estável no teto seguro'
+      : 'degrau provado; varredura continua mirando 60';
+    budget.lastScanDecision = budget.direction;
+    return true;
+  }
+  function failFrameBudgetTrial(budget, profile, at) {
+    const failedRung = budget.trialRung;
+    const safeRung = Math.max(0, Math.min(failedRung - 1,
+      typeof budget.trialFromRung === 'number' ? budget.trialFromRung : budget.safeRung || 0));
+    budget.failedRungs = budget.failedRungs || {};
+    budget.failedRungs[failedRung] = (budget.failedRungs[failedRung] || 0) + 1;
+    const failures = budget.failedRungs[failedRung];
+    const baseWait = profile.learnedRetryBaseMs || 30000;
+    const maxWait = profile.learnedRetryMaxMs || 120000;
+    const waitMs = Math.min(maxWait, baseWait * Math.pow(2, failures - 1));
+    budget.learnedCeiling = safeRung;
+    budget.safeRung = safeRung;
+    budget.lastFailedRung = failedRung;
+    budget.retryNotBefore = at + waitMs;
+    budget.exceptionalSince = null;
+    budget.trialRung = null;
+    budget.trialFromRung = null;
+    budget.trialStartedAt = 0;
+    budget.trialUntil = 0;
+    budget.ceiling = effectiveFrameBudgetCeiling(budget);
+    setFrameBudgetRung(safeRung, at, 'teto aprendido',
+      `degrau ${failedRung} derrubou o desempenho na prova; voltou ao degrau seguro ${safeRung} e só tenta de novo após espera longa, folga excepcional sustentada, mudança relevante ou nova sessão`);
+    budget.protectUntil = at + 8000;
+    return true;
+  }
   function recordFrameTime(frameMs, now, workMs) {
     if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 250) return state.adaptiveQuality;
     const at = typeof now === 'number' ? now : performance.now();
     const profile = currentDeviceProfile();
     const budget = ensureFrameBudget(profile);
+    const scanDue = frameBudgetScanDue(budget, profile, at);
     const q = syncQualityFromBudget();
     q.frameMsAvg = (q.frameMsAvg || PRESENTATION_FRAME_MS) * 0.78 + frameMs * 0.22;
     budget.frameMsAvg = q.frameMsAvg;
@@ -1746,18 +1888,39 @@ window.TheraModel = (function () {
       state.perf.recentFrameMs.splice(0, state.perf.recentFrameMs.length - 180);
     }
 
+    completeFrameBudgetTrial(budget, at);
+    const trialActive = typeof budget.trialRung === 'number' && budget.rung === budget.trialRung;
     const severe = frameMs >= 34 || q.frameMsAvg >= 27 || budget.workMsAvg >= 22;
     const over = frameMs > 20.5 || q.frameMsAvg > 18.5 || budget.workMsAvg > 15.5;
     if (severe || over) {
       budget.overStreak = (budget.overStreak || 0) + 1;
-      budget.stableSince = 0;
+      budget.stableSince = null;
+      budget.exceptionalSince = null;
       if (severe || budget.overStreak >= 2) {
-        const drop = severe && (frameMs >= 50 || q.frameMsAvg >= 34) ? 2 : 1;
-        setFrameBudgetRung(budget.rung - drop, at, 'protegendo 60',
-          severe ? 'quadro estourou o orçamento de 16,7 ms' : 'quadros acima do orçamento de 60 fps');
+        if (trialActive) {
+          // Perdeu desempenho logo depois de subir: não é pico qualquer.
+          // Volta ao seguro anterior e aprende o teto desta sessão.
+          failFrameBudgetTrial(budget, profile, at);
+        } else {
+          const drop = severe && (frameMs >= 50 || q.frameMsAvg >= 34) ? 2 : 1;
+          const isolated = severe && budget.overStreak === 1;
+          if (isolated) budget.isolatedDropCount = (budget.isolatedDropCount || 0) + 1;
+          const nextRung = Math.max(0, budget.rung - drop);
+          budget.safeRung = Math.min(budget.safeRung || 0, nextRung);
+          setFrameBudgetRung(nextRung, at, 'protegendo 60',
+            isolated
+              ? 'pico isolado estourou o orçamento; desceu para proteger 60 sem condenar o degrau'
+              : 'quadros acima do orçamento de 60 fps; desceu para proteger 60');
+        }
+      } else if (trialActive) {
+        budget.direction = 'provando degrau';
+        budget.reason = `provando degrau ${budget.trialRung}; quadro acima do orçamento, observando a prova`;
+        budget.lastScanDecision = budget.direction;
+        budget.protectUntil = Math.max(budget.protectUntil || 0, at + 2000);
       } else {
         budget.direction = 'protegendo 60';
         budget.reason = 'quadro acima do orçamento; observando antes de descer';
+        budget.lastScanDecision = budget.direction;
         budget.protectUntil = Math.max(budget.protectUntil || 0, at + 2000);
       }
       return syncQualityFromBudget();
@@ -1766,34 +1929,95 @@ window.TheraModel = (function () {
     budget.overStreak = 0;
     const hasHeadroom = q.frameMsAvg <= 17.4 && frameMs <= 19.5 &&
       budget.workMsAvg > 0 && budget.workMsAvg <= 10.5;
+    const exceptionalHeadroom = q.frameMsAvg <= 17.0 && frameMs <= 18.5 &&
+      budget.workMsAvg > 0 && budget.workMsAvg <= 6.5;
+    if (exceptionalHeadroom) {
+      if (typeof budget.exceptionalSince !== 'number') budget.exceptionalSince = at;
+    } else {
+      budget.exceptionalSince = null;
+    }
+
     if (!hasHeadroom) {
       // Faixa de histerese: nem sobe nem desce. Sem folga comprovada,
-      // a janela de subida recomeça.
-      budget.stableSince = 0;
-      if (at >= (budget.protectUntil || 0)) {
+      // a janela de subida recomeça, mas a varredura continua.
+      budget.stableSince = null;
+      if (trialActive) {
+        budget.direction = 'provando degrau';
+        budget.reason = `provando degrau ${budget.trialRung}; ainda sem folga para nova subida`;
+      } else if (typeof budget.learnedCeiling === 'number' && budget.rung >= budget.learnedCeiling) {
+        budget.direction = 'teto aprendido';
+        budget.reason = `teto aprendido no degrau ${budget.learnedCeiling}; varredura segue sem repetir o degrau reprovado`;
+      } else if (at >= (budget.protectUntil || 0)) {
         budget.direction = budget.rung >= budget.ceiling ? 'estável' : 'medindo';
         budget.reason = budget.rung >= budget.ceiling
-          ? 'no teto seguro deste aparelho'
-          : 'sem folga suficiente para subir';
+          ? 'no teto seguro deste aparelho; varredura continua'
+          : 'sem folga suficiente para subir; varredura continua';
       }
+      budget.lastScanDecision = budget.direction;
       return syncQualityFromBudget();
     }
 
-    if (!budget.stableSince) budget.stableSince = at;
+    if (typeof budget.stableSince !== 'number') budget.stableSince = at;
     const stableWindowMs = profile.stableWindowMs || 4000;
     const upCooldownMs = profile.upCooldownMs || 5000;
     const sinceChange = budget.lastChangeAt ? at - budget.lastChangeAt : Infinity;
-    if (budget.rung < budget.ceiling &&
+
+    // Teto aprendido só reabre depois da espera longa/progressiva ou de
+    // folga excepcional sustentada. Isso evita o vai-e-volta visual de
+    // tentar o mesmo degrau a cada poucos segundos.
+    if (typeof budget.learnedCeiling === 'number' && scanDue) {
+      const exceptionalWindowMs = profile.exceptionalWindowMs || 12000;
+      const exceptionalSustained = typeof budget.exceptionalSince === 'number' &&
+        at - budget.exceptionalSince >= exceptionalWindowMs;
+      if (at >= (budget.retryNotBefore || 0) || exceptionalSustained) {
+        const reopenedByExceptional = exceptionalSustained && at < (budget.retryNotBefore || 0);
+        budget.learnedCeiling = null;
+        budget.retryNotBefore = 0;
+        budget.ceiling = effectiveFrameBudgetCeiling(budget);
+        budget.direction = 'medindo';
+        budget.reason = reopenedByExceptional
+          ? 'folga excepcional sustentada; varredura pode provar o degrau de novo'
+          : 'espera do teto aprendido terminou; varredura pode provar o degrau de novo';
+        budget.lastScanDecision = budget.direction;
+      }
+    }
+
+    const learnedBlocksRise = typeof budget.learnedCeiling === 'number' &&
+      budget.rung >= budget.learnedCeiling;
+    if (scanDue && !trialActive && !learnedBlocksRise &&
+        budget.rung < budget.ceiling &&
         at - budget.stableSince >= stableWindowMs &&
         sinceChange >= upCooldownMs &&
         at >= (budget.protectUntil || 0)) {
-      setFrameBudgetRung(budget.rung + 1, at, 'subindo',
-        'janela estável com folga real; subiu um degrau');
+      const fromRung = budget.rung;
+      const nextRung = fromRung + 1;
+      setFrameBudgetRung(nextRung, at, 'subindo',
+        'varredura achou folga real; subiu um pouquinho no visual e vai provar o degrau');
+      budget.safeRung = Math.max(0, Math.min(budget.safeRung || 0, fromRung));
+      budget.trialRung = nextRung;
+      budget.trialFromRung = fromRung;
+      budget.trialStartedAt = at;
+      budget.trialUntil = at + (profile.trialWindowMs || 3000);
+      // A janela estável recomeça na prova: nova subida só depois de
+      // provar este degrau, cumprir a espera e achar folga de novo.
+      budget.stableSince = at;
+    } else if (trialActive) {
+      // O quadro da subida mostra “subindo”; os seguintes mostram a prova.
+      if (at > (budget.trialStartedAt || 0)) {
+        budget.direction = 'provando degrau';
+        budget.reason = `provando degrau ${budget.trialRung}; se perder desempenho, volta ao degrau seguro ${budget.trialFromRung}`;
+        budget.lastScanDecision = budget.direction;
+      }
+    } else if (learnedBlocksRise) {
+      budget.direction = 'teto aprendido';
+      budget.reason = `teto aprendido no degrau ${budget.learnedCeiling}; aguardando espera longa ou folga excepcional sustentada`;
+      budget.lastScanDecision = budget.direction;
     } else if (at >= (budget.protectUntil || 0)) {
       budget.direction = budget.rung >= budget.ceiling ? 'estável' : 'medindo';
       budget.reason = budget.rung >= budget.ceiling
-        ? 'no teto seguro deste aparelho'
-        : 'estável com folga; aguardando janela para subir';
+        ? 'estável no teto seguro; varredura continua mirando 60'
+        : 'varredura com folga; aguardando janela para subir um pouquinho';
+      budget.lastScanDecision = budget.direction;
     }
     return syncQualityFromBudget();
   }
@@ -1829,6 +2053,11 @@ window.TheraModel = (function () {
       generatedFrames: generation.generated,
       budgetRung: budget.rung,
       budgetCeiling: budget.ceiling,
+      budgetDeviceCeiling: budget.deviceCeiling,
+      budgetLearnedCeiling: budget.learnedCeiling,
+      budgetSafeRung: budget.safeRung,
+      budgetTrialRung: budget.trialRung,
+      budgetScanCount: budget.scanCount || 0,
       budgetDirection: budget.direction,
       budgetReason: budget.reason,
       frameWorkMsAvg: Math.round((budget.workMsAvg || 0) * 10) / 10,
@@ -1876,7 +2105,7 @@ window.TheraModel = (function () {
       `Desenho Apresentado Recente: média ${snapshot.drawAvg} fps | mínimo recente ${snapshot.drawMin} fps`,
       `Corpo Real Recente: média ${snapshot.poseAvg} leituras/s | mínimo recente ${snapshot.poseMin} leituras/s`,
       `Quadros Gerados/Completados: ${snapshot.generatedFps}/s recentes | ${snapshot.generatedFrames} na sessão (não são leituras reais do corpo)`,
-      `Degrau de Orçamento: ${snapshot.budgetRung}/${snapshot.budgetCeiling} • ${snapshot.budgetDirection} • ${snapshot.budgetReason}`,
+      `Varredura de Desempenho: degrau ${snapshot.budgetRung}/${snapshot.budgetCeiling} (teto do aparelho ${snapshot.budgetDeviceCeiling}${typeof snapshot.budgetLearnedCeiling === 'number' ? `, teto aprendido ${snapshot.budgetLearnedCeiling}` : ''}) • ${snapshot.budgetDirection} • ${snapshot.budgetScanCount} varreduras • ${snapshot.budgetReason}`,
       `Trabalho Médio do Quadro: ${snapshot.frameWorkMsAvg} ms (orçamento 16,7 ms)`,
       `Modelo do Corpo: ${snapshot.poseModelLabel}`,
       `Gravação Configurada: ${snapshot.recordingLabel}`,
@@ -1910,6 +2139,11 @@ window.TheraModel = (function () {
       generatedFrames: snapshot.generatedFrames,
       budgetRung: snapshot.budgetRung,
       budgetCeiling: snapshot.budgetCeiling,
+      budgetDeviceCeiling: snapshot.budgetDeviceCeiling,
+      budgetLearnedCeiling: snapshot.budgetLearnedCeiling,
+      budgetSafeRung: snapshot.budgetSafeRung,
+      budgetTrialRung: snapshot.budgetTrialRung,
+      budgetScanCount: snapshot.budgetScanCount,
       budgetDirection: snapshot.budgetDirection,
       budgetReason: snapshot.budgetReason,
       frameWorkMsAvg: snapshot.frameWorkMsAvg,
@@ -4331,6 +4565,8 @@ ${posturalBlock}`;
     recordPresentedFrame,
     getFrameGenerationSnapshot,
     frameBudgetSettings,
+    resetFrameBudget,
+    noteFrameBudgetContextChange,
     recordingSettingsFor,
     getPerfSnapshot,
     getArenaProgress,
