@@ -433,3 +433,69 @@ input {
     font-size: 24px;
   }
 }
+
+/* Regressão A55: em telas menores o conteúdo cresceu e o flex com
+   margens automáticas cortava o começo/fim, parecendo que não havia
+   scroll. Entrada/configuração viram uma coluna rolável de verdade;
+   gameplay continua sem scroll. */
+@media (max-width: 1100px), (max-height: 700px) {
+  #screen-home,
+  #screen-posture,
+  #screen-setup,
+  #screen-report {
+    display: flex !important;
+    flex-direction: column;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    justify-content: flex-start;
+    scroll-padding-bottom: calc(124px + env(safe-area-inset-bottom));
+  }
+
+  #screen-home.hidden,
+  #screen-posture.hidden,
+  #screen-setup.hidden,
+  #screen-report.hidden {
+    display: none !important;
+  }
+
+  #homeCard,
+  #postureContent,
+  #setupGrid {
+    flex: 0 0 auto;
+    margin-top: 0;
+    margin-bottom: 0;
+    min-height: 0;
+  }
+
+  #setupObjectiveColumn,
+  #setupConfigColumn,
+  #focusCardsList,
+  #therapistPanel {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  #screen-arena {
+    overflow: hidden !important;
+    touch-action: none;
+  }
+}
+
+@media (max-width: 1100px) and (orientation: portrait) {
+  #screen-home,
+  #screen-setup {
+    padding-bottom: calc(156px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-height: 700px) and (orientation: landscape) {
+  #screen-home,
+  #screen-setup {
+    padding-bottom: calc(104px + env(safe-area-inset-bottom));
+  }
+}

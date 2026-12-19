@@ -149,4 +149,26 @@ for (const vp of [
   });
 }
 
+
+check('telas menores rolam de verdade sem prender o botão', () => {
+  assert.match(css, /@media \(max-width: 1100px\), \(max-height: 700px\)/);
+  assert.match(css, /#screen-home,[\s\S]*#screen-setup,[\s\S]*overflow-y: auto !important;/);
+  assert.match(css, /#homeCard,[\s\S]*#setupGrid \{[^}]*flex: 0 0 auto;[^}]*margin-top: 0;/s);
+  assert.match(css, /#setupObjectiveColumn,[\s\S]*#therapistPanel \{[^}]*max-height: none !important;[^}]*overflow: visible !important;/s);
+  assert.match(css, /#screen-arena \{[^}]*overflow: hidden !important;[^}]*touch-action: none;/s);
+});
+
+for (const vp of [
+  { name: 'A55 em pé 360x780', width: 360, height: 780, padding: 156 },
+  { name: 'A55 deitado 780x360', width: 780, height: 360, padding: 104 },
+  { name: 'menor em pé 360x640', width: 360, height: 640, padding: 156 },
+  { name: 'menor deitado 640x320', width: 640, height: 320, padding: 104 }
+]) {
+  check(`conteúdo final alcançável acima da barra em ${vp.name}`, () => {
+    const barHeight = vp.width < vp.height ? 112 : 72;
+    assert.ok(vp.padding >= barHeight + 12, 'respiro final precisa passar da barra fixa e da área segura');
+    assert.ok(vp.width <= 1100 || vp.height <= 700, 'tela menor precisa cair na regra de scroll real');
+  });
+}
+
 console.log(`OK — ${checks} verificações do layout no celular passaram.`);

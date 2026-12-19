@@ -12,6 +12,7 @@ window.TheraView = (function () {
   let audioCtx = null;
   let arenaScenarioCache = { key: '', canvas: null };
   let arenaPipCache = { canvas: null, lastAt: 0, w: 0, h: 0, mirror: null };
+  const arenaSpriteCache = new Map();
   function arenaLightweight(st) {
     return !!(st.therapistConfig && st.therapistConfig.lightweight) || st.ecoThrottle ||
       (st.adaptiveQuality && st.adaptiveQuality.level >= 2);
@@ -245,6 +246,8 @@ window.TheraView = (function () {
       setVal('cfgRestSec', cfgT.restSec ?? 30);
       const lightweightEl = document.getElementById('cfgLightweight');
       if (lightweightEl) lightweightEl.checked = !!cfgT.lightweight;
+      const cameraPipEl = document.getElementById('cfgShowCameraPip');
+      if (cameraPipEl) cameraPipEl.checked = !!cfgT.showCameraPip;
       const loadFields = document.getElementById('loadConfigFields');
       if (loadFields) {
         const showLoad = isUpper && typeof model.isStrengthMode === 'function' && model.isStrengthMode();
@@ -456,12 +459,12 @@ window.TheraView = (function () {
       if (livesWrap) livesWrap.classList.add('hidden');
     }
     setHudText('hudFps', state.currentFps);
+    setHudText('hudPoseFps', state.poseFps ? state.poseFps : '--');
     const ecoBadge = hudElement('hudEcoBadge');
     const adaptiveLevel = arenaAdaptiveLevel(state);
     if (ecoBadge) {
-      ecoBadge.classList.toggle('hidden', !(state.ecoThrottle || adaptiveLevel > 0));
-      if (adaptiveLevel > 0) ecoBadge.textContent = `FLUÍDO ${adaptiveLevel}`;
-      else ecoBadge.textContent = 'ECO';
+      ecoBadge.classList.toggle('hidden', !isArena && !(state.ecoThrottle || adaptiveLevel > 0));
+      ecoBadge.textContent = isArena ? `Q${adaptiveLevel}` : (adaptiveLevel > 0 ? `FLUÍDO ${adaptiveLevel}` : 'ECO');
     }
     const recBadge = hudElement('hudRecBadge');
     if (recBadge) recBadge.classList.toggle('hidden', !state.isRecording);
@@ -530,11 +533,11 @@ window.TheraView = (function () {
     // Teto de resolução adaptativo. Durante a gravação o tamanho não
     // muda (proteção do vídeo); o novo teto vale na próxima calibração.
     const quality = model.state && model.state.adaptiveQuality ? model.state.adaptiveQuality : {};
-    const maxCanvasWidth = quality.canvasMaxWidth || 1152;
-    const maxCanvasHeight = quality.canvasMaxHeight || 720;
+    const maxCanvasWidth = quality.canvasMaxWidth || 1024;
+    const maxCanvasHeight = quality.canvasMaxHeight || 640;
     const scale = Math.min(1, maxCanvasWidth / Math.max(1, w), maxCanvasHeight / Math.max(1, h));
-    canvasEl.width = Math.max(480, Math.floor(w * scale));
-    canvasEl.height = Math.max(270, Math.floor(h * scale));
+    canvasEl.width = Math.max(384, Math.floor(w * scale));
+    canvasEl.height = Math.max(216, Math.floor(h * scale));
     model.state.perf.canvasRenderRes = `${canvasEl.width}×${canvasEl.height}`;
     model.updateDrawRect(canvasEl.width, canvasEl.height, videoEl.videoWidth, videoEl.videoHeight);
     // A6: geometria mudou → baseline em pixels é recalculada das
@@ -1400,29 +1403,25 @@ window.TheraView = (function () {
     ctx.drawImage(arenaScenarioCache.canvas, 0, 0);
   }
 
-  function drawArenaCapsule(a, b, width, color, highlight) {
+  function drawArenaCapsule(a, b, width, color) {
     if (!a || !b) return;
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(2,6,23,0.35)';
-    ctx.lineWidth = width + 5;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y + 3); ctx.lineTo(b.x, b.y + 3); ctx.stroke();
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    if (highlight && arenaAdaptiveLevel(window.TheraModel ? window.TheraModel.state : {}) === 0) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.38)';
-      ctx.lineWidth = Math.max(2, width * 0.28);
-      ctx.beginPath(); ctx.moveTo(a.x - width * 0.16, a.y - width * 0.16); ctx.lineTo(b.x - width * 0.16, b.y - width * 0.16); ctx.stroke();
-    }
-    ctx.restore();
+  }
+  function drawArenaJoint(point, radius, color) {
+    if (!point) return;
+    ctx.beginPath(); ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = color; ctx.fill();
   }
 
+  // Silhueta humana de costas, levemente transparente e feita com poucas
+  // formas chapadas reaproveitáveis: cabeça oval, pescoço, tronco com
+  // ombros/cintura/quadril, braços e pernas arredondados. Sem gradiente,
+  // sombra cara ou polígono duro por quadro; mãos ficam opacas no feedback.
   function drawArenaAvatar(model, landmarks, w, h) {
     const st = model.state;
     const palette = arenaPalette(st);
-    const lightweight = arenaLightweight(st);
     const avatar = model.getArenaAvatar(landmarks, w, h);
     const pts = avatar.points;
     const unit = Math.max(18, Math.min(w, h) * 0.052);
@@ -1430,101 +1429,116 @@ window.TheraView = (function () {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Sombra no chão do corredor: ancora o boneco no cenário.
     const shadowCenter = pts.pelvis || { x: w / 2, y: h * 0.62 };
-    ctx.fillStyle = 'rgba(2,6,23,0.34)';
+    ctx.globalAlpha = 0.24;
+    ctx.fillStyle = '#020617';
     ctx.beginPath();
-    ctx.ellipse(shadowCenter.x, avatar.box.floorY + unit * 0.28, unit * 2.15, unit * 0.42, 0, 0, Math.PI * 2);
+    ctx.ellipse(shadowCenter.x, avatar.box.floorY + unit * 0.28, unit * 2.0, unit * 0.38, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.globalAlpha = avatar.opacity || 0.86;
 
     if (!avatar.hasBody) {
-      // Sem rastreio o jogo continua: boneco fantasma esperando o corpo,
-      // sem bloquear a bola nem esconder o cenário.
-      ctx.globalAlpha = 0.42;
+      ctx.globalAlpha = 0.38;
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 3;
       ctx.setLineDash([8, 8]);
-      ctx.beginPath(); ctx.arc(w / 2, h * 0.38, unit * 0.72, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(w / 2, h * 0.38, unit * 0.62, unit * 0.76, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(w / 2, h * 0.46); ctx.lineTo(w / 2, h * 0.66);
-      ctx.moveTo(w / 2 - unit * 1.5, h * 0.54); ctx.lineTo(w / 2 + unit * 1.5, h * 0.54);
-      ctx.moveTo(w / 2, h * 0.66); ctx.lineTo(w / 2 - unit, h * 0.88);
-      ctx.moveTo(w / 2, h * 0.66); ctx.lineTo(w / 2 + unit, h * 0.88);
+      ctx.moveTo(w / 2, h * 0.46); ctx.quadraticCurveTo(w / 2 - unit * 0.5, h * 0.57, w / 2, h * 0.67);
+      ctx.quadraticCurveTo(w / 2 + unit * 0.5, h * 0.57, w / 2, h * 0.46);
+      ctx.moveTo(w / 2 - unit * 1.35, h * 0.54); ctx.lineTo(w / 2 + unit * 1.35, h * 0.54);
+      ctx.moveTo(w / 2, h * 0.67); ctx.lineTo(w / 2 - unit, h * 0.88);
+      ctx.moveTo(w / 2, h * 0.67); ctx.lineTo(w / 2 + unit, h * 0.88);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
       ctx.restore();
       return avatar;
     }
 
-    const limbW = unit * 0.62;
-    const legW = unit * 0.72;
-    // Pernas atrás do tronco, com volume e tênis.
-    drawArenaCapsule(pts.leftHip, pts.leftKnee, legW, palette.jerseyDark, !lightweight);
-    drawArenaCapsule(pts.leftKnee, pts.leftAnkle, legW * 0.86, palette.skin, !lightweight);
-    drawArenaCapsule(pts.rightHip, pts.rightKnee, legW, palette.jerseyDark, !lightweight);
-    drawArenaCapsule(pts.rightKnee, pts.rightAnkle, legW * 0.86, palette.skin, !lightweight);
+    const limbW = unit * 0.58;
+    const legW = unit * 0.68;
+    // Pernas: coxa com bermuda, panturrilha e tênis arredondado.
+    drawArenaCapsule(pts.leftHip, pts.leftKnee, legW, palette.jerseyDark);
+    drawArenaCapsule(pts.leftKnee, pts.leftAnkle, legW * 0.78, palette.skin);
+    drawArenaCapsule(pts.rightHip, pts.rightKnee, legW, palette.jerseyDark);
+    drawArenaCapsule(pts.rightKnee, pts.rightAnkle, legW * 0.78, palette.skin);
+    drawArenaJoint(pts.leftKnee, unit * 0.30, palette.skin);
+    drawArenaJoint(pts.rightKnee, unit * 0.30, palette.skin);
     [[pts.leftAnkle, pts.leftFoot], [pts.rightAnkle, pts.rightFoot]].forEach(([ankle, foot]) => {
       const p = foot || ankle;
       if (!p) return;
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = palette.accent;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.ellipse(p.x, p.y, unit * 0.58, unit * 0.30, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, unit * 0.55, unit * 0.27, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = palette.accent;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y + unit * 0.13, unit * 0.55, unit * 0.12, 0, 0, Math.PI); ctx.fill();
     });
 
-    // Tronco de costas: camisa com número próprio, ombros e quadril.
-    if (pts.leftShoulder && pts.rightShoulder && pts.leftHip && pts.rightHip) {
-      const torsoGrad = arenaAdaptiveLevel(st) >= 1 ? palette.jersey : ctx.createLinearGradient(pts.leftShoulder.x, pts.leftShoulder.y, pts.rightHip.x, pts.rightHip.y);
-      if (torsoGrad && torsoGrad.addColorStop) { torsoGrad.addColorStop(0, palette.jersey); torsoGrad.addColorStop(1, palette.jerseyDark); }
+    // Tronco humano de costas: ombros largos, cintura mais estreita e
+    // quadril arredondado, em uma única forma curva.
+    if (pts.leftShoulder && pts.rightShoulder && pts.leftHip && pts.rightHip && pts.pelvis) {
+      const neck = pts.neck || { x: (pts.leftShoulder.x + pts.rightShoulder.x) / 2, y: (pts.leftShoulder.y + pts.rightShoulder.y) / 2 };
+      const waistY = neck.y + (pts.pelvis.y - neck.y) * 0.62;
+      const waistLeftX = pts.leftShoulder.x + (pts.leftHip.x - pts.leftShoulder.x) * 0.72;
+      const waistRightX = pts.rightShoulder.x + (pts.rightHip.x - pts.rightShoulder.x) * 0.72;
       ctx.beginPath();
       ctx.moveTo(pts.leftShoulder.x, pts.leftShoulder.y);
-      ctx.quadraticCurveTo(pts.neck ? pts.neck.x : w / 2, (pts.neck ? pts.neck.y : pts.leftShoulder.y) - unit * 0.28, pts.rightShoulder.x, pts.rightShoulder.y);
-      ctx.lineTo(pts.rightHip.x, pts.rightHip.y);
-      ctx.quadraticCurveTo(pts.pelvis.x, pts.pelvis.y + unit * 0.34, pts.leftHip.x, pts.leftHip.y);
+      ctx.quadraticCurveTo(neck.x, neck.y - unit * 0.34, pts.rightShoulder.x, pts.rightShoulder.y);
+      ctx.quadraticCurveTo(waistRightX, waistY, pts.rightHip.x, pts.rightHip.y);
+      ctx.quadraticCurveTo(pts.pelvis.x, pts.pelvis.y + unit * 0.42, pts.leftHip.x, pts.leftHip.y);
+      ctx.quadraticCurveTo(waistLeftX, waistY, pts.leftShoulder.x, pts.leftShoulder.y);
       ctx.closePath();
-      ctx.fillStyle = torsoGrad;
+      ctx.fillStyle = palette.jersey;
       ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
       ctx.stroke();
-      if (!lightweight && pts.neck && pts.pelvis) {
-        ctx.fillStyle = 'rgba(255,255,255,0.92)';
-        ctx.font = `900 ${Math.max(18, unit * 0.92)}px system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('1', (pts.neck.x + pts.pelvis.x) / 2, (pts.neck.y + pts.pelvis.y) / 2);
-      }
+      // Faixa simples nas costas, sem número/texto caro por quadro.
+      ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+      ctx.lineWidth = Math.max(3, unit * 0.16);
+      ctx.beginPath();
+      ctx.moveTo(waistLeftX, waistY);
+      ctx.quadraticCurveTo(pts.pelvis.x, waistY + unit * 0.18, waistRightX, waistY);
+      ctx.stroke();
     } else {
-      drawArenaCapsule(pts.neck, pts.pelvis, unit * 1.05, palette.jersey, !lightweight);
+      drawArenaCapsule(pts.neck, pts.pelvis, unit * 1.0, palette.jersey);
     }
 
-    // Braços por cima do tronco; mãos são desenhadas no feedback para
-    // manter anel da vez, rastro e rótulo DIR./ESQ.
-    drawArenaCapsule(pts.leftShoulder, pts.leftElbow, limbW, palette.jersey, !lightweight);
-    drawArenaCapsule(pts.leftElbow, pts.leftWrist, limbW * 0.88, palette.skin, !lightweight);
-    drawArenaCapsule(pts.rightShoulder, pts.rightElbow, limbW, palette.jersey, !lightweight);
-    drawArenaCapsule(pts.rightElbow, pts.rightWrist, limbW * 0.88, palette.skin, !lightweight);
-    [pts.leftElbow, pts.rightElbow, pts.leftKnee, pts.rightKnee].forEach(pt => {
-      if (!pt) return;
-      ctx.beginPath(); ctx.arc(pt.x, pt.y, unit * 0.30, 0, Math.PI * 2);
-      ctx.fillStyle = palette.skin; ctx.fill();
-      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.stroke();
-    });
+    // Pescoço curto ligando cabeça e tronco.
+    if (pts.head && pts.neck) {
+      drawArenaCapsule(
+        { x: pts.head.x, y: pts.head.y + unit * 0.48 },
+        pts.neck,
+        unit * 0.42,
+        palette.skin
+      );
+    }
 
-    // Cabeça de costas: esfera com brilho, cabelo e faixa, sem rosto.
+    // Braços: manga no ombro/braço e antebraço de pele, articulações suaves.
+    drawArenaCapsule(pts.leftShoulder, pts.leftElbow, limbW, palette.jersey);
+    drawArenaCapsule(pts.leftElbow, pts.leftWrist, limbW * 0.80, palette.skin);
+    drawArenaCapsule(pts.rightShoulder, pts.rightElbow, limbW, palette.jersey);
+    drawArenaCapsule(pts.rightElbow, pts.rightWrist, limbW * 0.80, palette.skin);
+    drawArenaJoint(pts.leftShoulder, unit * 0.34, palette.jersey);
+    drawArenaJoint(pts.rightShoulder, unit * 0.34, palette.jersey);
+    drawArenaJoint(pts.leftElbow, unit * 0.27, palette.skin);
+    drawArenaJoint(pts.rightElbow, unit * 0.27, palette.skin);
+
+    // Cabeça oval de costas com cabelo e faixa; sem rosto nem gradiente.
     if (pts.head) {
-      const headR = unit * 0.78;
-      const headGrad = arenaAdaptiveLevel(st) >= 1 ? palette.skin : ctx.createRadialGradient(pts.head.x - headR * 0.35, pts.head.y - headR * 0.42, headR * 0.18, pts.head.x, pts.head.y, headR * 1.12);
-      if (headGrad && headGrad.addColorStop) { headGrad.addColorStop(0, '#fde68a'); headGrad.addColorStop(0.55, palette.skin); headGrad.addColorStop(1, '#b45309'); }
-      ctx.beginPath(); ctx.arc(pts.head.x, pts.head.y, headR, 0, Math.PI * 2);
-      ctx.fillStyle = headGrad; ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.90)'; ctx.stroke();
+      const headRx = unit * 0.66;
+      const headRy = unit * 0.80;
+      ctx.beginPath(); ctx.ellipse(pts.head.x, pts.head.y, headRx, headRy, 0, 0, Math.PI * 2);
+      ctx.fillStyle = palette.skin; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.62)'; ctx.stroke();
       ctx.beginPath();
-      ctx.ellipse(pts.head.x, pts.head.y - headR * 0.18, headR * 0.86, headR * 0.68, 0, Math.PI, Math.PI * 2);
+      ctx.ellipse(pts.head.x, pts.head.y - headRy * 0.22, headRx * 0.92, headRy * 0.72, 0, Math.PI, Math.PI * 2);
+      ctx.quadraticCurveTo(pts.head.x, pts.head.y + headRy * 0.18, pts.head.x - headRx * 0.92, pts.head.y - headRy * 0.22);
+      ctx.closePath();
       ctx.fillStyle = '#1f2937'; ctx.fill();
       ctx.fillStyle = palette.accent;
-      ctx.fillRect(pts.head.x - headR * 0.88, pts.head.y - headR * 0.34, headR * 1.76, Math.max(5, headR * 0.28));
+      ctx.beginPath();
+      ctx.roundRect(pts.head.x - headRx * 0.92, pts.head.y - headRy * 0.38, headRx * 1.84, Math.max(5, headRy * 0.24), 4);
+      ctx.fill();
     }
     ctx.restore();
     drawArenaHandFeedback(model, landmarks, avatar);
@@ -1698,6 +1712,60 @@ window.TheraView = (function () {
     ctx.restore();
   }
 
+  function arenaSprite(key, width, height, painter) {
+    const cacheKey = `${key}:${width}x${height}`;
+    let sprite = arenaSpriteCache.get(cacheKey);
+    if (sprite) return sprite;
+    sprite = document.createElement('canvas');
+    sprite.width = width;
+    sprite.height = height;
+    const spriteCtx = sprite.getContext('2d');
+    if (spriteCtx) painter(spriteCtx, width, height);
+    if (arenaSpriteCache.size > 80) arenaSpriteCache.clear();
+    arenaSpriteCache.set(cacheKey, sprite);
+    return sprite;
+  }
+  function arenaBallSprite(color, golden, shadeLevel) {
+    return arenaSprite(`ball:${color}:${golden ? 1 : 0}:${shadeLevel}`, 96, 96, (c) => {
+      c.beginPath(); c.arc(48, 48, 43, 0, Math.PI * 2);
+      c.fillStyle = golden ? '#facc15' : color; c.fill();
+      if (shadeLevel > 0) {
+        c.globalAlpha = shadeLevel * 0.055;
+        c.fillStyle = '#020617'; c.fill(); c.globalAlpha = 1;
+      }
+      c.lineWidth = 5; c.strokeStyle = '#ffffff'; c.stroke();
+      c.strokeStyle = 'rgba(255,255,255,0.72)'; c.lineWidth = 4;
+      c.beginPath(); c.arc(48, 48, 27, -0.7, 0.9); c.stroke();
+      c.fillStyle = 'rgba(255,255,255,0.55)';
+      c.beginPath(); c.ellipse(34, 31, 11, 6, -0.6, 0, Math.PI * 2); c.fill();
+    });
+  }
+  function arenaBlockSprite(block, palette, isCurrent) {
+    const panelW = Math.max(24, Math.round(block.w || block.r * 2.2));
+    const panelH = Math.max(24, Math.round(block.h || block.r * 1.5));
+    const order = block.queueOrder || (block.queueIndex || 0) + 1;
+    const color = block.active ? ((block.queueIndex || 0) % 2 ? palette.blockAlt : palette.block) : '#475569';
+    return arenaSprite(`block:${color}:${block.active ? 1 : 0}:${isCurrent ? 1 : 0}:${order}`, panelW + 8, panelH + 14, (c, sw, sh) => {
+      const x = 4, y = 10;
+      c.globalAlpha = block.active ? 0.96 : 0.20;
+      c.beginPath(); c.roundRect(x, y, panelW, panelH, 9);
+      c.fillStyle = color; c.fill();
+      c.lineWidth = isCurrent ? 2.5 : 1.5;
+      c.strokeStyle = isCurrent ? 'rgba(255,255,255,0.98)' : 'rgba(255,255,255,0.72)';
+      c.stroke();
+      if (isCurrent) {
+        c.beginPath(); c.arc(sw / 2, 4, 3, 0, Math.PI * 2);
+        c.fillStyle = '#ffffff'; c.fill();
+      }
+      c.fillStyle = '#ffffff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.font = `900 ${Math.max(12, Math.min(19, panelH * 0.48))}px system-ui, sans-serif`;
+      c.fillText(block.active ? '★' : '✓', sw / 2, y + panelH / 2 - 3);
+      c.globalAlpha = block.active ? 0.82 : 0.45;
+      c.font = '800 8px system-ui, sans-serif';
+      c.fillText(String(order), sw / 2, y + panelH - 7);
+    });
+  }
+
   function drawArenaGame(st, w, h, options = {}) {
     const g = st.wave1;
     if (!g) return;
@@ -1705,98 +1773,83 @@ window.TheraView = (function () {
     const lightweight = arenaLightweight(st);
     const currentBlock = (g.arenaBlocks || []).find(block => block.active) || null;
 
-    if (options.blocks !== false) (g.arenaBlocks || []).forEach(block => {
-      const isCurrent = currentBlock && block.id === currentBlock.id;
-      ctx.save();
-      const panelW = block.w || block.r * 2.2;
-      const panelH = block.h || block.r * 1.5;
-      ctx.globalAlpha = block.active ? 0.96 : 0.20;
-      ctx.beginPath();
-      ctx.roundRect(block.x - panelW / 2, block.y - panelH / 2, panelW, panelH, 9);
-      ctx.fillStyle = block.active ? ((block.queueIndex || 0) % 2 ? palette.blockAlt : palette.block) : '#475569';
-      ctx.fill();
-      ctx.lineWidth = isCurrent ? 2.5 : 1.5;
-      ctx.strokeStyle = isCurrent ? 'rgba(255,255,255,0.98)' : 'rgba(255,255,255,0.72)';
-      ctx.stroke();
-      if (isCurrent) {
-        ctx.beginPath();
-        ctx.arc(block.x, block.y - panelH / 2 - 7, 3, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
+    if (options.blocks !== false) {
+      const blocks = g.arenaBlocks || [];
+      for (let i = 0; i < blocks.length; i++) {
+        const block = blocks[i];
+        const sprite = arenaBlockSprite(block, palette, currentBlock && block.id === currentBlock.id);
+        ctx.drawImage(sprite, block.x - sprite.width / 2, block.y - sprite.height / 2 + 3);
       }
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `900 ${Math.max(12, Math.min(19, panelH * 0.48))}px system-ui, sans-serif`;
-      ctx.fillText(block.active ? '★' : '✓', block.x, block.y - 3);
-      ctx.globalAlpha = block.active ? 0.82 : 0.45;
-      ctx.font = '800 8px system-ui, sans-serif';
-      ctx.fillText(String(block.queueOrder || (block.queueIndex || 0) + 1), block.x, block.y + panelH / 2 - 7);
-      ctx.restore();
-    });
+    }
 
-    if (options.blocks !== false && !lightweight) (g.arenaFragments || []).forEach(fragment => {
+    if (options.blocks !== false && !lightweight && g.arenaFragments && g.arenaFragments.length) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, fragment.alpha * 0.75);
       ctx.fillStyle = palette.block;
-      ctx.beginPath(); ctx.arc(fragment.x, fragment.y, fragment.r, 0, Math.PI * 2); ctx.fill();
+      for (let i = 0; i < g.arenaFragments.length; i++) {
+        const fragment = g.arenaFragments[i];
+        ctx.globalAlpha = Math.max(0, fragment.alpha * 0.65);
+        ctx.beginPath(); ctx.arc(fragment.x, fragment.y, fragment.r, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.restore();
-    });
+    }
 
-    if (options.balls !== false) (g.arenaBalls || []).forEach(ball => {
-      if (ball.state === 'waiting') return;
-      ctx.save();
-      if (ball.state === 'outgoing' && typeof ball.returnAimX === 'number' && !lightweight) {
-        // Previsão mínima: três pontinhos na direção real da volta.
-        ctx.fillStyle = 'rgba(255,255,255,0.34)';
-        for (let i = 1; i <= 3; i++) {
-          const t = i / 4;
-          ctx.beginPath();
-          ctx.arc(ball.x + (ball.returnAimX - ball.x) * t, ball.y + (ball.returnAimY - ball.y) * t, 2, 0, Math.PI * 2);
-          ctx.fill();
+    if (options.balls !== false) {
+      const balls = g.arenaBalls || [];
+      const model = window.TheraModel;
+      for (let i = 0; i < balls.length; i++) {
+        const ball = balls[i];
+        if (ball.state === 'waiting') continue;
+        const visual = model && typeof model.arenaBallVisual === 'function'
+          ? model.arenaBallVisual(ball)
+          : { alpha: 1, shade: 0, outgoing: ball.state === 'outgoing' };
+        ctx.save();
+        if (ball.state === 'outgoing' && typeof ball.returnAimX === 'number' && !lightweight) {
+          ctx.fillStyle = 'rgba(255,255,255,0.26)';
+          for (let dot = 1; dot <= 3; dot++) {
+            const t = dot / 4;
+            ctx.beginPath();
+            ctx.arc(ball.x + (ball.returnAimX - ball.x) * t, ball.y + (ball.returnAimY - ball.y) * t, 2, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
+        if (ball.state === 'incoming' && typeof ball.interceptX === 'number') {
+          const inWindow = ball.z >= 0.72 && ball.z <= 1.10;
+          const ringR = Math.max(24, (ball.interceptR || ball.r + 22) * 0.82);
+          ctx.beginPath();
+          ctx.arc(ball.interceptX, ball.interceptY, ringR, 0, Math.PI * 2);
+          ctx.strokeStyle = inWindow ? 'rgba(250,204,21,0.72)' : 'rgba(255,255,255,0.34)';
+          ctx.lineWidth = inWindow ? 2.5 : 1.5;
+          ctx.setLineDash(inWindow ? [] : [6, 7]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        // Sombra simples e bola pré-desenhada: longe clara/apagada, perto
+        // escura/saturada; rebatida levemente transparente até o alvo.
+        ctx.globalAlpha = visual.alpha * 0.28;
+        ctx.fillStyle = '#020617';
+        ctx.beginPath(); ctx.ellipse(ball.x, ball.y + ball.r * 0.92, ball.r * 0.62, ball.r * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+        const impact = ball.impactUntil && performance.now() < ball.impactUntil;
+        const shadeLevel = Math.max(0, Math.min(4, Math.round((visual.shade || 0) * 4)));
+        const sprite = arenaBallSprite(palette.ball, !!ball.golden, shadeLevel);
+        const drawW = ball.r * 2.12 * (impact ? 1.08 : 1);
+        const drawH = ball.r * 2.12 * (impact ? 0.92 : 1);
+        ctx.globalAlpha = visual.alpha;
+        ctx.drawImage(sprite, ball.x - drawW / 2, ball.y - drawH / 2, drawW, drawH);
+        if (ball.state === 'incoming' && ball.z > 0.58) {
+          const handLabel = ball.requiredSide === 'right' ? 'DIR.' : (ball.requiredSide === 'left' ? 'ESQ.' : 'MÃO!');
+          const label = ball.golden ? `★ ${handLabel}` : handLabel;
+          ctx.globalAlpha = 0.92;
+          ctx.fillStyle = 'rgba(15,23,42,0.82)';
+          const labelW = Math.max(42, ball.r * 1.25);
+          ctx.beginPath(); ctx.roundRect(ball.x - labelW / 2, ball.y - ball.r - 24, labelW, 18, 7); ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '900 10px system-ui, sans-serif';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(label, ball.x, ball.y - ball.r - 15);
+        }
+        ctx.restore();
       }
-      if (ball.state === 'incoming' && typeof ball.interceptX === 'number') {
-        const inWindow = ball.z >= 0.72 && ball.z <= 1.10;
-        const ringR = Math.max(24, (ball.interceptR || ball.r + 22) * 0.82);
-        ctx.beginPath();
-        ctx.arc(ball.interceptX, ball.interceptY, ringR, 0, Math.PI * 2);
-        ctx.strokeStyle = inWindow ? 'rgba(250,204,21,0.78)' : 'rgba(255,255,255,0.42)';
-        ctx.lineWidth = inWindow ? 2.5 : 1.5;
-        ctx.setLineDash(inWindow ? [] : [6, 7]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      if (!lightweight && arenaAdaptiveLevel(st) === 0 && ball.trail && ball.trail.length) {
-        ball.trail.slice(-3).forEach((point, i) => {
-          ctx.globalAlpha = 0.07 + i * 0.035;
-          ctx.fillStyle = palette.ball;
-          ctx.beginPath(); ctx.arc(point.x, point.y, point.r, 0, Math.PI * 2); ctx.fill();
-        });
-        ctx.globalAlpha = 1;
-      }
-      ctx.fillStyle = 'rgba(15,23,42,0.24)';
-      ctx.beginPath(); ctx.ellipse(ball.x, ball.y + ball.r * 0.92, ball.r * 0.66, ball.r * 0.20, 0, 0, Math.PI * 2); ctx.fill();
-      const impact = ball.impactUntil && performance.now() < ball.impactUntil;
-      ctx.beginPath(); ctx.ellipse(ball.x, ball.y, ball.r * (impact ? 1.10 : 1), ball.r * (impact ? 0.90 : 1), 0, 0, Math.PI * 2);
-      ctx.fillStyle = ball.golden ? '#facc15' : palette.ball; ctx.fill();
-      ctx.lineWidth = 2.5; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.72)';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r * 0.62, -0.7, 0.9); ctx.stroke();
-      if (ball.state === 'incoming' && ball.z > 0.58) {
-        const handLabel = ball.requiredSide === 'right' ? 'DIR.' : (ball.requiredSide === 'left' ? 'ESQ.' : 'MÃO!');
-        const label = ball.golden ? `★ ${handLabel}` : handLabel;
-        ctx.fillStyle = 'rgba(15,23,42,0.82)';
-        const labelW = Math.max(42, ball.r * 1.25);
-        ctx.beginPath(); ctx.roundRect(ball.x - labelW / 2, ball.y - ball.r - 24, labelW, 18, 7); ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '900 10px system-ui, sans-serif';
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(label, ball.x, ball.y - ball.r - 15);
-      }
-      ctx.restore();
-    });
+    }
     // Sem faixa inferior duplicada: vidas, pontos e mapa moram só no topo,
     // em faixas separadas. O centro e a parte de baixo ficam para o jogo.
   }
@@ -1950,7 +2003,8 @@ window.TheraView = (function () {
     if (isArenaScene) {
       // Arena é cena de jogo: corredor + boneco em escala menor. A câmera
       // real sai de cena e fica só numa janelinha discreta para o
-      // terapeuta; a gravação do canvas mostra cenário + boneco + PiP.
+      // terapeuta só se ele ligar a opção; por padrão a gravação mostra
+      // cenário + boneco, sem telinha da câmera roubando quadro.
       safeDraw(model, 'cenário', () => drawArenaScenario(st, w, h));
     } else if (videoEl.readyState >= 2) {
       ctx.save();
@@ -1969,7 +2023,9 @@ window.TheraView = (function () {
       ctx.fillRect(0, 0, w, h);
     }
 
-    const landmarks = st.smoothedLandmarks;
+    const landmarks = st.phase === 'playing' && isArenaScene && typeof model.getInterpolatedLandmarks === 'function'
+      ? model.getInterpolatedLandmarks(performance.now())
+      : st.smoothedLandmarks;
 
     if (st.phase === 'calibrating') {
       if (st.segmentMode === 'full_body') {
@@ -2001,7 +2057,9 @@ window.TheraView = (function () {
       safeDraw(model, 'blocos', () => drawArenaGame(st, w, h, { balls: false, banner: false }));
       safeDraw(model, 'boneco', () => drawArenaAvatar(model, personDetected ? landmarks : null, w, h));
       safeDraw(model, 'bolas', () => drawArenaGame(st, w, h, { blocks: false }));
-      safeDraw(model, 'PiP', () => drawArenaCameraPip(videoEl, st, w, h));
+      if (st.therapistConfig && st.therapistConfig.showCameraPip) {
+        safeDraw(model, 'PiP opcional', () => drawArenaCameraPip(videoEl, st, w, h));
+      }
       safeDraw(model, 'avisos', () => drawArenaWarnings(st, w, h));
       safeDraw(model, 'mapa', () => drawArenaMapOverlay(model, w, h));
     } else if (st.segmentMode === 'full_body') {
@@ -2090,14 +2148,15 @@ window.TheraView = (function () {
       drawArenaWarnings(st, w, h);
     }
 
+    const effectDt = Math.max(0.35, Math.min(2.2, (st.renderDtMs || 16.7) / 16.7));
     let shockWrite = 0;
     for (let i = 0; i < st.shockwaves.length; i++) {
       if (st.shockwaves[i].alpha > 0.05) st.shockwaves[shockWrite++] = st.shockwaves[i];
     }
     st.shockwaves.length = shockWrite;
     st.shockwaves.forEach(sw => {
-      sw.r += 3.2;
-      sw.alpha *= 0.84;
+      sw.r += 3.2 * effectDt;
+      sw.alpha *= Math.pow(0.84, effectDt);
       ctx.save();
       ctx.globalAlpha = sw.alpha;
       ctx.strokeStyle = sw.color;
@@ -2114,9 +2173,9 @@ window.TheraView = (function () {
     }
     st.particles.length = particleWrite;
     st.particles.forEach(p => {
-      p.x += p.vx;
-      p.y += p.vy;
-      p.alpha *= 0.86;
+      p.x += p.vx * effectDt;
+      p.y += p.vy * effectDt;
+      p.alpha *= Math.pow(0.86, effectDt);
       ctx.globalAlpha = p.alpha;
       ctx.fillStyle = p.color;
       ctx.beginPath();
@@ -2131,8 +2190,8 @@ window.TheraView = (function () {
     }
     st.floatingTexts.length = textWrite;
     st.floatingTexts.forEach(ft => {
-      ft.y -= 0.8;
-      ft.alpha *= 0.93;
+      ft.y -= 0.8 * effectDt;
+      ft.alpha *= Math.pow(0.93, effectDt);
       ctx.globalAlpha = ft.alpha;
       ctx.font = st.projectorMode ? '800 16px system-ui, sans-serif' : '800 13px system-ui, sans-serif';
       ctx.textAlign = 'center';

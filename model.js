@@ -254,6 +254,7 @@ window.TheraModel = (function () {
       position: 'seated',
       difficulty: 'normal',
       arenaProgression: 'constant',
+      showCameraPip: false,
       loadType: 'halter',
       loadValue: '',
       sets: 2,
@@ -276,6 +277,9 @@ window.TheraModel = (function () {
     floatingTexts: [],
     smoothedLandmarks: null,
     lastAiUpdateTime: 0,
+    poseFps: 0,
+    poseIntervalMs: 0,
+    poseInterpolation: null,
 
     lastWrongWarnTime: 0,
     wrongLimbBanner: null,
@@ -302,10 +306,10 @@ window.TheraModel = (function () {
       slowStreak: 0,
       fastStreak: 0,
       lastChangeAt: 0,
-      effectsScale: 0.55,
-      pipIntervalMs: 125,
-      canvasMaxWidth: 1152,
-      canvasMaxHeight: 720
+      effectsScale: 0.35,
+      pipIntervalMs: 200,
+      canvasMaxWidth: 1024,
+      canvasMaxHeight: 640
     },
     lowFpsStreak: 0,
     currentFps: 60,
@@ -321,8 +325,9 @@ window.TheraModel = (function () {
       configuredQuality: 'HD Nítido (720p)',
       actualCameraRes: '--',
       canvasRenderRes: '--',
-      aiInputRes: '384×216',
+      aiInputRes: '320×180',
       aiLatencySamples: [],
+      poseFpsSamples: [],
       cameraFacingLabel: 'Frontal (Selfie)'
     },
 
@@ -511,12 +516,33 @@ window.TheraModel = (function () {
     return Math.max(24, Math.round(minDim * state.targetScale * boost));
   }
 
-  function updateSmoothedLandmarks(raw) {
+  function ensurePoseBuffer(buffer, length) {
+    if (!buffer || buffer.length !== length) {
+      return Array.from({ length }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0 }));
+    }
+    return buffer;
+  }
+  function copyPoseInto(target, source) {
+    for (let i = 0; i < source.length; i++) {
+      const from = source[i] || {};
+      const to = target[i];
+      to.x = typeof from.x === 'number' ? from.x : 0.5;
+      to.y = typeof from.y === 'number' ? from.y : 0.5;
+      to.z = typeof from.z === 'number' ? from.z : 0;
+      to.visibility = typeof from.visibility === 'number' ? from.visibility : 1;
+    }
+    return target;
+  }
+  function updateSmoothedLandmarks(raw, nowArg) {
+    const now = typeof nowArg === 'number' ? nowArg : performance.now();
     if (!raw || raw.length === 0) {
       state.smoothedLandmarks = null;
+      state.poseInterpolation = null;
+      state.poseFps = 0;
+      state.poseIntervalMs = 0;
       return;
     }
-    if (!state.smoothedLandmarks) {
+    if (!state.smoothedLandmarks || state.smoothedLandmarks.length !== raw.length) {
       state.smoothedLandmarks = raw.map(lm => ({ ...lm }));
     } else {
       for (let i = 0; i < raw.length; i++) {
@@ -524,7 +550,9 @@ window.TheraModel = (function () {
         const curr = raw[i];
         const vis = curr.visibility !== undefined ? curr.visibility : 1;
         if (vis >= 0.38) {
-          const alpha = (i >= 13 && i <= 28) ? 0.62 : 0.50;
+          // Menos suavização pesada: a interpolação entre leituras cuida da
+          // continuidade; aqui preservamos resposta da mão ao gesto.
+          const alpha = (i >= 13 && i <= 28) ? 0.72 : 0.58;
           prev.x += (curr.x - prev.x) * alpha;
           prev.y += (curr.y - prev.y) * alpha;
           prev.visibility = prev.visibility * 0.25 + vis * 0.75;
@@ -533,7 +561,71 @@ window.TheraModel = (function () {
         }
       }
     }
-    state.lastAiUpdateTime = performance.now();
+    let interp = state.poseInterpolation;
+    if (!interp || !interp.current || interp.current.length !== raw.length) {
+      interp = state.poseInterpolation = {
+        previous: ensurePoseBuffer(null, raw.length),
+        current: ensurePoseBuffer(null, raw.length),
+        output: ensurePoseBuffer(null, raw.length),
+        previousAt: 0,
+        currentAt: 0,
+        intervalMs: 0
+      };
+      copyPoseInto(interp.previous, state.smoothedLandmarks);
+      copyPoseInto(interp.current, state.smoothedLandmarks);
+      interp.previousAt = now;
+      interp.currentAt = now;
+    } else {
+      const interval = now - interp.currentAt;
+      if (interval > 4 && interval < 1000) {
+        interp.intervalMs = interp.intervalMs
+          ? interp.intervalMs * 0.72 + interval * 0.28
+          : interval;
+        state.poseIntervalMs = interp.intervalMs;
+        state.poseFps = Math.round(1000 / Math.max(1, interp.intervalMs));
+        if (state.phase === 'playing' && state.perf.poseFpsSamples.length < 600) {
+          state.perf.poseFpsSamples.push(state.poseFps);
+        }
+      }
+      const oldPrevious = interp.previous;
+      interp.previous = interp.current;
+      interp.previousAt = interp.currentAt;
+      interp.current = ensurePoseBuffer(oldPrevious, raw.length);
+      copyPoseInto(interp.current, state.smoothedLandmarks);
+      interp.currentAt = now;
+    }
+    state.lastAiUpdateTime = now;
+  }
+  // O desenho pode rodar a 60 fps enquanto o corpo chega a 15-30 leituras/s.
+  // Sem isto, o boneco anda em degraus e a sensação é <30 mesmo com FPS alto.
+  // Previsão curta e limitada: completa o caminho entre leituras sem inventar
+  // gesto, sem atraso de interpolação e sem fugir quando o rastreio some.
+  function getInterpolatedLandmarks(nowArg) {
+    const interp = state.poseInterpolation;
+    if (!interp || !interp.current) return state.smoothedLandmarks;
+    const now = typeof nowArg === 'number' ? nowArg : performance.now();
+    const elapsed = Math.max(0, now - interp.currentAt);
+    const interval = Math.max(16, Math.min(100, interp.intervalMs || 33));
+    if (elapsed > 220 || !interp.previous || interp.previousAt === interp.currentAt) {
+      return copyPoseInto(interp.output, interp.current);
+    }
+    const predictMs = Math.min(elapsed, 52);
+    const amount = Math.min(1.15, predictMs / interval) * 0.72;
+    for (let i = 0; i < interp.current.length; i++) {
+      const prev = interp.previous[i];
+      const curr = interp.current[i];
+      const out = interp.output[i];
+      let dx = (curr.x - prev.x) * amount;
+      let dy = (curr.y - prev.y) * amount;
+      const maxStep = (i >= 13 && i <= 28) ? 0.045 : 0.030;
+      dx = Math.max(-maxStep, Math.min(maxStep, dx));
+      dy = Math.max(-maxStep, Math.min(maxStep, dy));
+      out.x = Math.max(0, Math.min(1, curr.x + dx));
+      out.y = Math.max(0, Math.min(1, curr.y + dy));
+      out.z = curr.z || 0;
+      out.visibility = curr.visibility;
+    }
+    return interp.output;
   }
 
   function isPointVisible(landmarks, idx, minVis = 0.48) {
@@ -1176,7 +1268,7 @@ window.TheraModel = (function () {
     state.adaptiveQuality = {
       level: 0, label: 'Completa', frameMsAvg: 16.7,
       slowStreak: 0, fastStreak: 0, lastChangeAt: 0,
-      effectsScale: 0.55, pipIntervalMs: 125, canvasMaxWidth: 1152, canvasMaxHeight: 720
+      effectsScale: 0.35, pipIntervalMs: 200, canvasMaxWidth: 1024, canvasMaxHeight: 640
     };
     state.lowFpsStreak = 0;
     state.calibHoldStart = 0;
@@ -1202,6 +1294,10 @@ window.TheraModel = (function () {
     state.perf.frameDropsBelow24 = 0;
     state.perf.ecoActivated = false;
     state.perf.aiLatencySamples = [];
+    state.perf.poseFpsSamples = [];
+    state.poseFps = 0;
+    state.poseIntervalMs = 0;
+    state.poseInterpolation = null;
 
     state.metrics = {
       reactionTimesAll: [],
@@ -1255,10 +1351,10 @@ window.TheraModel = (function () {
   // nasce com teto moderado. Sob queda, cortamos primeiro enfeite, PiP e
   // resolução futura — nunca rastreio, boneco ou regra do jogo.
   const ADAPTIVE_QUALITY_LEVELS = [
-    { level: 0, label: 'Completa', effectsScale: 0.55, pipIntervalMs: 125, canvasMaxWidth: 1152, canvasMaxHeight: 720 },
-    { level: 1, label: 'Equilibrada', effectsScale: 0.25, pipIntervalMs: 200, canvasMaxWidth: 1024, canvasMaxHeight: 640 },
-    { level: 2, label: 'Leve automática', effectsScale: 0, pipIntervalMs: 333, canvasMaxWidth: 896, canvasMaxHeight: 560 },
-    { level: 3, label: 'Mínima automática', effectsScale: 0, pipIntervalMs: 500, canvasMaxWidth: 768, canvasMaxHeight: 480 }
+    { level: 0, label: 'Completa', effectsScale: 0.35, pipIntervalMs: 200, canvasMaxWidth: 1024, canvasMaxHeight: 640 },
+    { level: 1, label: 'Equilibrada', effectsScale: 0.15, pipIntervalMs: 333, canvasMaxWidth: 896, canvasMaxHeight: 560 },
+    { level: 2, label: 'Leve automática', effectsScale: 0, pipIntervalMs: 500, canvasMaxWidth: 768, canvasMaxHeight: 480 },
+    { level: 3, label: 'Mínima automática', effectsScale: 0, pipIntervalMs: 1000, canvasMaxWidth: 640, canvasMaxHeight: 400 }
   ];
   function applyAdaptiveQualityLevel(level, now) {
     const q = state.adaptiveQuality || (state.adaptiveQuality = {});
@@ -1291,16 +1387,16 @@ window.TheraModel = (function () {
     const at = typeof now === 'number' ? now : performance.now();
     q.frameMsAvg = q.frameMsAvg * 0.78 + frameMs * 0.22;
     const sinceChange = at - (q.lastChangeAt || 0);
-    const severe = frameMs > 42 || q.frameMsAvg > 34;
-    if (severe && q.level < 3 && sinceChange >= 350) {
+    const severe = frameMs > 34 || q.frameMsAvg > 27;
+    if (severe && q.level < 3 && sinceChange >= 220) {
       applyAdaptiveQualityLevel(q.level + 1, at);
       return q;
     }
-    if (sinceChange < 450) return q;
-    if (q.frameMsAvg > 24) {
+    if (sinceChange < 300) return q;
+    if (q.frameMsAvg > 20.5) {
       q.slowStreak = (q.slowStreak || 0) + 1;
       q.fastStreak = 0;
-      if (q.slowStreak >= 6 && q.level < 3) applyAdaptiveQualityLevel(q.level + 1, at);
+      if (q.slowStreak >= 4 && q.level < 3) applyAdaptiveQualityLevel(q.level + 1, at);
     } else if (q.frameMsAvg < 14.5 && q.level > 0 && sinceChange >= 4000) {
       q.fastStreak = (q.fastStreak || 0) + 1;
       q.slowStreak = 0;
@@ -1319,6 +1415,9 @@ window.TheraModel = (function () {
       : state.currentFps;
     const minFps = state.perf.minFps || avgFps;
     const maxFps = state.perf.maxFps || avgFps;
+    const avgPoseFps = state.perf.poseFpsSamples && state.perf.poseFpsSamples.length > 0
+      ? Math.round(state.perf.poseFpsSamples.reduce((a, b) => a + b, 0) / state.perf.poseFpsSamples.length)
+      : (state.poseFps || 0);
     const avgAiMs = state.perf.aiLatencySamples.length > 0
       ? Math.round(state.perf.aiLatencySamples.reduce((a, b) => a + b, 0) / state.perf.aiLatencySamples.length)
       : 0;
@@ -1341,7 +1440,8 @@ window.TheraModel = (function () {
       `Resolução Real da Câmera: ${state.perf.actualCameraRes}`,
       `Resolução do Canvas Visual: ${state.perf.canvasRenderRes}`,
       `Resolução Entrada IA (Offscreen): ${state.perf.aiInputRes}`,
-      `Latência Média da IA (Pose): ${avgAiMs ? avgAiMs + ' ms/frame' : 'N/A'}`
+      `Latência Média da IA (Pose): ${avgAiMs ? avgAiMs + ' ms/frame' : 'N/A'}`,
+      `Leituras do Corpo: ${avgPoseFps ? avgPoseFps + ' leituras/s' : 'N/A'} (desenho e corpo têm ritmos diferentes)`
     ].join('\n');
 
     return {
@@ -1354,6 +1454,7 @@ window.TheraModel = (function () {
       ecoActivated: state.perf.ecoActivated,
       adaptiveQualityLevel: adaptiveQualityLevel(),
       adaptiveQualityLabel: state.adaptiveQuality ? state.adaptiveQuality.label : 'Completa',
+      poseFps: avgPoseFps,
       configuredQuality: state.perf.configuredQuality,
       cameraFacingLabel: state.perf.cameraFacingLabel,
       actualCameraRes: state.perf.actualCameraRes,
@@ -1672,7 +1773,10 @@ window.TheraModel = (function () {
       hasBody: visibleCount >= 5,
       headToFeet: Boolean(points.head && (points.leftFoot || points.rightFoot || points.leftAnkle || points.rightAnkle)),
       scale: box.scale,
-      backView: true
+      backView: true,
+      silhouette: 'human',
+      opacity: 0.86,
+      handOpacity: 1
     };
   }
   function getArenaHands(landmarks, canvasW, canvasH) {
@@ -2548,6 +2652,26 @@ window.TheraModel = (function () {
     if (lives <= 0) finishArenaDefeat(now, events);
     return true;
   }
+  function arenaBallVisual(ball) {
+    if (!ball) return { alpha: 1, proximity: 0, shade: 0, outgoing: false };
+    const proximity = Math.max(0, Math.min(1, typeof ball.z === 'number' ? ball.z : 0));
+    if (ball.state === 'outgoing') {
+      return { alpha: 0.58, proximity, shade: 0.18, outgoing: true };
+    }
+    if (ball.state === 'wall_miss') {
+      return { alpha: 0.62, proximity: 0, shade: 0.10, outgoing: true };
+    }
+    if (ball.state === 'passing') {
+      return { alpha: 0.78, proximity: 1, shade: 1, outgoing: false };
+    }
+    // Longe: mais clara/apagada. Perto: mais escura, saturada e definida.
+    return {
+      alpha: 0.70 + proximity * 0.30,
+      proximity,
+      shade: proximity,
+      outgoing: false
+    };
+  }
   function updateArenaHandFeedback(hands, now) {
     const g = state.wave1;
     if (!g.arenaHandFeedback) {
@@ -2607,7 +2731,7 @@ window.TheraModel = (function () {
     g.arenaImpactRings.push({ x, y, bornAt: now, kind: kind || 'rebound' });
     if (g.arenaImpactRings.length > 4) g.arenaImpactRings.splice(0, g.arenaImpactRings.length - 4);
   }
-  function updateArenaBalls(hands, canvasW, canvasH, now, events, landmarks) {
+  function updateArenaBallsStep(hands, canvasW, canvasH, now, events, landmarks) {
     const g = state.wave1;
     const fragmentDt = Math.max(0, Math.min(0.05, (now - (typeof g.arenaLastUpdateAt === 'number' ? g.arenaLastUpdateAt : now)) / 1000));
     if (Array.isArray(g.arenaFragments) && g.arenaFragments.length) {
@@ -2647,7 +2771,7 @@ window.TheraModel = (function () {
       return;
     }
 
-    updateArenaHandFeedback(hands, now);
+    if (!g.arenaInSubstep || g.arenaSubstepIndex === 0) updateArenaHandFeedback(hands, now);
 
     // NÃO TRAVA: enquadramento/mãos viram aviso pequeno lateral. A bola
     // continua vindo; se ninguém rebater, ela passa pelo boneco sem acerto
@@ -2813,6 +2937,32 @@ window.TheraModel = (function () {
       }
     }
     updateArenaPrompt();
+  }
+
+  // Passo estável das bolas: quadro irregular vira vários passinhos iguais,
+  // em vez de um salto. O desenho pode variar; a física anda por tempo real.
+  function updateArenaBalls(hands, canvasW, canvasH, now, events, landmarks) {
+    const g = state.wave1;
+    if (!g || g.phase !== 'playing' || typeof g.arenaLastUpdateAt !== 'number') {
+      updateArenaBallsStep(hands, canvasW, canvasH, now, events, landmarks);
+      return;
+    }
+    const elapsed = Math.max(0, Math.min(120, now - g.arenaLastUpdateAt));
+    const stepMs = 1000 / 120;
+    const steps = Math.max(1, Math.ceil(elapsed / stepMs));
+    const startAt = now - elapsed;
+    g.arenaInSubstep = true;
+    try {
+      for (let i = 1; i <= steps; i++) {
+        g.arenaSubstepIndex = i - 1;
+        updateArenaBallsStep(hands, canvasW, canvasH, startAt + (elapsed * i / steps), events, landmarks);
+        if (g.phase !== 'playing') break;
+      }
+    } finally {
+      g.arenaInSubstep = false;
+      g.arenaSubstepIndex = 0;
+      g.arenaLastUpdateAt = now;
+    }
   }
 
   function startWave1Game(canvasW, canvasH, now) {
@@ -3685,6 +3835,8 @@ ${posturalBlock}`;
     toScreenY,
     getProportionalTargetRadius,
     updateSmoothedLandmarks,
+    getInterpolatedLandmarks,
+    arenaBallVisual,
     isPointVisible,
     getAxialSkeletonPoints,
     getBasicFullBodyMetrics,
